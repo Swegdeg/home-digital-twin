@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
@@ -57,6 +58,12 @@ export default function Viewer({ blob, label }: Props) {
   const [regionHeight,setRegionHeight]=useState(2.44)
   const [regionId,setRegionId]=useState('')
   const [elevationDraft,setElevationDraft]=useState(0)
+  const measureMode=useRef(false)
+  const [measuring,setMeasuring]=useState(false)
+  const [measurePoints,setMeasurePoints]=useState<number[][]>([])
+  const planRef=useRef<SVGSVGElement>(null)
+  const [planDraw,setPlanDraw]=useState(false)
+  const [planStart,setPlanStart]=useState<[number,number]|null>(null)
   const [scanOpacity,setScanOpacity]=useState(100)
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
@@ -165,6 +172,7 @@ export default function Viewer({ blob, label }: Props) {
       const rect = renderer.domElement.getBoundingClientRect()
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1),camera)
+      if(measureMode.current){const h=ray.intersectObject(modelRef.current,true).find(h=>{let o:THREE.Object3D|null=h.object;while(o){if(!o.visible)return false;o=o.parent}return h.object instanceof THREE.Mesh});if(h)setMeasurePoints(old=>old.length===1?[...old,h.point.toArray()]:[h.point.toArray()]);return}
       const hit = ray.intersectObject(modelRef.current,true).find(h => {
         let o: THREE.Object3D | null = h.object
         while(o) { if(!o.visible) return false; o=o.parent }
@@ -455,6 +463,8 @@ export default function Viewer({ blob, label }: Props) {
     root.traverse(o=>{if(o instanceof THREE.Mesh&&/^F1-M-/.test(o.userData.surveyId||'')){for(const m of Array.isArray(o.material)?o.material:[o.material]){if(!originals.has(m))originals.set(m,{opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite});m.opacity=originalView?1:scanOpacity/100;m.transparent=m.opacity<1;m.depthWrite=m.opacity===1;m.needsUpdate=true}}})
     return()=>{originals.forEach((v,m)=>{Object.assign(m,v);m.needsUpdate=true})}
   },[scanOpacity,objects,originalView,blob])
+  const downloadExport=(data:Blob,name:string)=>{const url=URL.createObjectURL(data);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  const exportGeometry=async()=>{try{if(!modelRef.current)return;const result=await new GLTFExporter().parseAsync(modelRef.current,{binary:true,onlyVisible:true});if(result instanceof ArrayBuffer)downloadExport(new Blob([result],{type:'model/gltf-binary'}),'visible-model.glb')}catch(e){setArchStatus('Export failed: '+String(e))}}
   const persistWalls=async(next:ArchWall[])=>{
     if(!archReady||!next.every(wallValid)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
     setArchReady(false)
@@ -638,7 +648,13 @@ export default function Viewer({ blob, label }: Props) {
       <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;if(angleSnap){const l=wallLength(w),a=Math.round(Math.atan2(w.endZ-w.z,w.endX-w.x)/(Math.PI/12))*Math.PI/12;w.endX=w.x+l*Math.cos(a);w.endZ=w.z+l*Math.sin(a)}if(endpointSnap){for(const p of walls.filter(p=>p.id!==w.id&&p.level===w.level))for(const [x,z] of [[p.x,p.z],[p.endX,p.endZ]]){if(Math.hypot(w.x-x,w.z-z)<.1){w.x=x;w.z=z}if(Math.hypot(w.endX-x,w.endZ-z)<.1){w.endX=x;w.endZ=z}}}void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
       <button onClick={()=>setWallDraft({...newWall(),level:archLevel})}>New wall</button>
       {walls.filter(w=>w.level===archLevel).map(w=><div key={w.id}>{wallLength(w).toFixed(2)} m wall · {w.openings.length} openings <button onClick={()=>setWallDraft(w)}>Edit</button><button disabled={!archReady} onClick={()=>{if(confirm('Remove wall?'))void persistWalls(walls.filter(p=>p.id!==w.id))}}>Remove</button></div>)}
-      <svg viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>setWallDraft(w)}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
+      <svg ref={planRef} onClick={e=>{if(!planDraw||!planRef.current)return;const svg=planRef.current,m=svg.getScreenCTM();if(!m)return;const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(m.inverse());const point:[number,number]=[q.x,q.y];if(!planStart)setPlanStart(point);else{setWallDraft({...newWall(),level:archLevel,x:planStart[0],z:planStart[1],endX:point[0],endZ:point[1]});setPlanStart(null);setPlanDraw(false)}}} viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>{if(!planDraw)setWallDraft(w)}}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
+      <button onClick={()=>{setPlanDraw(v=>!v);setPlanStart(null)}}>{planDraw?'Cancel drawing':'Draw wall on plan'}</button>
+      {planDraw&&<small>{planStart?'Tap end point':'Tap start point'}; review dimensions and save wall.</small>}
+      <button onClick={()=>{if(planRef.current)downloadExport(new Blob([new XMLSerializer().serializeToString(planRef.current)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
+      <button onClick={()=>void exportGeometry()}>Export visible 3D GLB</button>
+      <button onClick={()=>downloadExport(new Blob([JSON.stringify({walls,spatial,records},null,2)],{type:'application/json'}),'property-records.json')}>Export combined records</button>
+      <button onClick={()=>{const quote=(v:unknown)=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ID','Room','Category','Measurements','Verified'],...Object.entries(records).map(([id,r])=>[id,r.room,r.category,r.measurements,r.verified])].map(row=>row.map(quote).join(',')).join('\n');downloadExport(new Blob([csv],{type:'text/csv'}),'components.csv')}}>Export component CSV</button>
       <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(walls,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='architecture.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export architecture JSON</button>
       <small role="status">{archStatus}</small>
       </details>
@@ -655,6 +671,7 @@ export default function Viewer({ blob, label }: Props) {
       {spatial.rooms.filter(r=>r.level===archLevel).map(r=><div key={r.id}><strong>{r.name}</strong><small> {polygonArea(r.points).toFixed(2)} m² · {perimeter(r.points).toFixed(2)} m perimeter · {(polygonArea(r.points)*r.height).toFixed(2)} m³</small><button onClick={()=>{setRegionId(r.id);setRegionName(r.name);setRegionPoints(r.points.map(p=>p.join(',')).join('\n'));setRegionHeight(r.height)}}>Edit</button><button disabled={!spatialReady} onClick={()=>{if(confirm('Remove room?'))void saveSpatial({...spatial,rooms:spatial.rooms.filter(p=>p.id!==r.id)})}}>Remove</button></div>)}
       <small role="status">{spatialStatus}</small>
       </details>
+      <details><summary>Point measurement</summary><button onClick={()=>{measureMode.current=!measureMode.current;setMeasuring(measureMode.current);setMeasurePoints([])}}>{measuring?'Stop measuring':'Measure two points'}</button><small>{measuring?'Tap two visible surfaces in the 3D view. ':''}{measurePoints.length} / 2 points</small>{measurePoints.length===2&&<small>Distance: {Math.hypot(...measurePoints[0].map((v,i)=>v-measurePoints[1][i])).toFixed(3)} m (assuming scan meters); vertical: {Math.abs(measurePoints[0][1]-measurePoints[1][1]).toFixed(3)} m; horizontal: {Math.hypot(measurePoints[0][0]-measurePoints[1][0],measurePoints[0][2]-measurePoints[1][2]).toFixed(3)} m. Not physically verified.</small>}</details>
       <label>Scan opacity {scanOpacity}%<input type="range" min="0" max="100" value={scanOpacity} onChange={e=>setScanOpacity(Number(e.target.value))}/></label>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
