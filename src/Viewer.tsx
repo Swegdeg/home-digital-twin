@@ -5,7 +5,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
-type Survey = {material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+type Correction = {offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
+const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
+type Survey = {correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
@@ -31,6 +33,7 @@ export default function Viewer({ blob, label }: Props) {
   const [photos,setPhotos]=useState<{name:string;url:string}[]>([])
   const [photoStatus,setPhotoStatus]=useState('')
   const [photoReload,setPhotoReload]=useState(0)
+  const [originalView,setOriginalView]=useState(false)
   const [color, setColor] = useState('#b5b5b5')
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
@@ -116,7 +119,7 @@ export default function Viewer({ blob, label }: Props) {
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
-    const render = () => { raf = requestAnimationFrame(render); controls.update(); renderer.render(scene, camera) }
+    const render = () => { raf = requestAnimationFrame(render); controls.update(); if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current); renderer.render(scene, camera) }
     render()
     const url = URL.createObjectURL(blob)
     new GLTFLoader().load(url, gltf => {
@@ -124,7 +127,7 @@ export default function Viewer({ blob, label }: Props) {
       const root = gltf.scene
       modelRef.current = root
       let count = 0
-      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0') } })
+      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0'); o.userData.originalPosition=o.position.clone();o.userData.originalScale=o.scale.clone() } })
       setObjects(count)
       scene.add(root)
       root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
@@ -158,10 +161,21 @@ export default function Viewer({ blob, label }: Props) {
       const name = obj.name.toLowerCase()
       const isCeiling = /ceiling/.test(name)
       const isFurniture = /(chair|table|sofa|couch|stool|furniture)/.test(name)
-      if (isCeiling) obj.visible = showCeilings
+      const correction = originalView ? undefined : (selected?.id===obj.userData.surveyId && surveyReady ? survey.correction : records[obj.userData.surveyId]?.correction)
+      if(obj instanceof THREE.Mesh && obj.userData.originalPosition){
+        const base = obj.userData.originalPosition as THREE.Vector3
+        const scale = obj.userData.originalScale as THREE.Vector3
+        obj.position.copy(base)
+        obj.scale.copy(scale)
+        if(correction){
+          obj.position.add(new THREE.Vector3(...correction.offset))
+          obj.scale.multiply(new THREE.Vector3(...correction.scale))
+        }
+        obj.visible=!correction?.hidden && (!isCeiling||showCeilings) && (!isFurniture||showFurniture)
+      }else if (isCeiling) obj.visible = showCeilings
       else if (isFurniture) obj.visible = showFurniture
     })
-  }, [showCeilings, showFurniture, objects])
+  }, [showCeilings, showFurniture, objects, records, selected, surveyReady, survey.correction, originalView])
   const surveyPath = async (id:string) => {
     const {data,error} = await supabase.auth.getUser()
     if(error || !data.user) throw new Error('Sign in again')
@@ -259,6 +273,7 @@ export default function Viewer({ blob, label }: Props) {
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
+    if(survey.correction && (!survey.correction.offset.every(v=>Number.isFinite(v)&&Math.abs(v)<=20)||!survey.correction.scale.every(v=>Number.isFinite(v)&&v>=.01&&v<=10))){setSurveyStatus('Correction out of range.');return}
     setSurveyStatus('Saving…')
     try{
       const path=await surveyPath(selected.id)
@@ -303,6 +318,11 @@ export default function Viewer({ blob, label }: Props) {
       <label>Finish / sheen<input value={survey.finish||''} onChange={e=>setSurvey({...survey,finish:e.target.value,verified:false})} placeholder="e.g. satin paint, sealed wood"/></label>
       <label>Existing color / color code<input value={survey.existingColor||''} onChange={e=>setSurvey({...survey,existingColor:e.target.value,verified:false})} placeholder="Observed color or manufacturer code"/></label>
       <label>Manufacturer / product<input value={survey.product||''} onChange={e=>setSurvey({...survey,product:e.target.value,verified:false})} placeholder="If known"/></label>
+      <details><summary>Existing geometry correction (advanced)</summary>
+      <small>Local model axes; offsets in model units (normally meters), scale is a multiplier. Preview only until saved. Not a construction plan.</small>
+      {(['offset','scale'] as const).map(field=><div key={field} style={{display:'grid',gap:6}}><strong>{field==='offset'?'Position offset':'Dimension scale'}</strong>{(['X','Y','Z'] as const).map((axis,i)=><label key={axis}>{axis}<input type="number" step={field==='offset'?0.01:0.05} min={field==='offset'?-20:0.01} max={field==='offset'?20:10} value={(survey.correction||defaultCorrection())[field][i]} onChange={e=>{const v=e.target.valueAsNumber;if(!Number.isFinite(v)||v<(field==='offset'?-20:.01)||v>(field==='offset'?20:10))return;const c=survey.correction||defaultCorrection();const values=[...c[field]] as [number,number,number];values[i]=v;setSurvey({...survey,correction:{...c,[field]:values},verified:false})}}/></label>)}</div>)}
+      <label><input type="checkbox" checked={survey.correction?.hidden||false} onChange={e=>setSurvey({...survey,correction:{...(survey.correction||defaultCorrection()),hidden:e.target.checked},verified:false})}/> Hide incorrect captured component</label>
+      <button type="button" onClick={()=>setSurvey({...survey,correction:defaultCorrection(),verified:false})}>Reset correction</button></details>
       <label>Notes <textarea value={survey.notes} onChange={e=>setSurvey({...survey,notes:e.target.value})}/></label>
       <label><input type="checkbox" checked={survey.verified} onChange={e=>setSurvey({...survey,verified:e.target.checked})}/> Physically verified</label>
       <button disabled={!surveyReady||surveyStatus==='Saving…'} onClick={()=>void saveSurvey()}>Save survey</button><small role="status">{surveyStatus}</small>
@@ -333,6 +353,6 @@ export default function Viewer({ blob, label }: Props) {
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>{photos.map(p=><a key={p.name} href={p.url} target="_blank" rel="noopener noreferrer"><img src={p.url} alt="Private component reference" loading="lazy" style={{width:'100%',height:130,objectFit:'cover',borderRadius:8}}/></a>)}</div>
     </section>}
     {error && <p className="view-error">{error}</p>}
-    <div className="viewer-bottom"><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
+    <div className="viewer-bottom"><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
 }
