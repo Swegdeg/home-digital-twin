@@ -5,10 +5,26 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
+type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
+const emptyProduct=():ProductSpec=>({brand:'',model:'',kind:'Refrigerator',source:'',width:0,height:0,depth:0,clearance:0,color:'#aab1b8',replace:false})
+const validProduct=(p:ProductSpec)=>[p.width,p.height,p.depth].every(n=>Number.isFinite(n)&&n>0&&n<=10000)&&Number.isFinite(p.clearance)&&p.clearance>=0&&p.clearance<=10000
+function proceduralProduct(p:ProductSpec){
+  const g=new THREE.Group(),w=p.width/1000,h=p.height/1000,d=p.depth/1000
+  const body=new THREE.MeshStandardMaterial({color:p.color,metalness:.35,roughness:.45})
+  const dark=new THREE.MeshStandardMaterial({color:0x20262c,roughness:.65})
+  const box=(a:number,b:number,c:number,x:number,y:number,z:number,m:THREE.Material)=>{const mesh=new THREE.Mesh(new THREE.BoxGeometry(a,b,c),m);mesh.position.set(x,y,z);g.add(mesh)}
+  box(w,h,d,0,0,0,body)
+  const front=d/2+.001
+  if(p.kind==='Television'){box(w*.96,h*.94,.002,0,0,front,dark)}
+  else if(p.kind==='Refrigerator'){box(w*.008,h*.96,.002,0,0,front,dark);box(w*.96,h*.008,.002,0,-h*.2,front,dark);box(w*.025,h*.28,.015,-w*.045,h*.15,front,body);box(w*.025,h*.28,.015,w*.045,h*.15,front,body)}
+  else if(['Washer','Dryer'].includes(p.kind)){const door=new THREE.Mesh(new THREE.CylinderGeometry(Math.min(w,h)*.29,Math.min(w,h)*.29,.015,40),dark);door.rotation.x=Math.PI/2;door.position.set(0,-h*.08,front);g.add(door);box(w*.85,h*.09,.004,0,h*.4,front,dark)}
+  else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
+  return g
+}
 type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
-type Survey = {correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+type Survey = {productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
@@ -41,6 +57,11 @@ export default function Viewer({ blob, label }: Props) {
     setSelected({id,name:mesh.name||mesh.parent?.name||'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
   }
   const [survey,setSurvey] = useState<Survey>(blank)
+  const [productStatus,setProductStatus]=useState('')
+  const [specImport,setSpecImport]=useState('')
+  const [opening,setOpening]=useState([0,0,0])
+  const product=survey.productSpec||emptyProduct()
+  const updateProduct=(p:ProductSpec)=>setSurvey(old=>({...old,productSpec:p,verified:false}))
   const [surveyStatus,setSurveyStatus] = useState('')
   const [surveyReady,setSurveyReady] = useState(false)
   const [photos,setPhotos]=useState<{name:string;url:string}[]>([])
@@ -120,7 +141,7 @@ export default function Viewer({ blob, label }: Props) {
       const hit = ray.intersectObject(modelRef.current,true).find(h => {
         let o: THREE.Object3D | null = h.object
         while(o) { if(!o.visible) return false; o=o.parent }
-        return h.object instanceof THREE.Mesh
+        return h.object instanceof THREE.Mesh && !!h.object.userData.surveyId
       })
       const mesh = hit?.object as THREE.Mesh | undefined
       if(mesh?.userData.surveyId?.startsWith('manual-'))return
@@ -376,10 +397,43 @@ export default function Viewer({ blob, label }: Props) {
     }catch(e){setReviewStatus('Save failed: '+String(e))}
     finally{setReviewReady(true)}
   }
+  const uploadProductAsset=async(file:File)=>{
+    if(!selected||!surveyReady)return
+    if(!file.name.toLowerCase().endsWith('.glb')||file.size>30*1024*1024){setProductStatus('Choose a self-contained GLB under 30 MB');return}
+    const id=selected.id
+    try{
+      const path=(await surveyPath(id)).replace(/\.json$/,'')+'/assets/'+crypto.randomUUID()+'.glb'
+      const result=await supabase.storage.from(BUCKET).upload(path,file,{contentType:'model/gltf-binary'})
+      if(result.error)throw result.error
+      setSurvey(old=>selectedRef.current?.userData.surveyId===id?{...old,productSpec:{...(old.productSpec||emptyProduct()),asset:path},verified:false}:old)
+      setProductStatus('Uploaded privately; save survey to link asset')
+    }catch(e){setProductStatus('Upload failed: '+String(e))}
+  }
+  useEffect(()=>{
+    const root=modelRef.current
+    if(!root||!objects||originalView)return
+    let live=true
+    const group=new THREE.Group();root.add(group)
+    const meshes:THREE.Mesh[]=[]
+    root.traverse(o=>{if(o instanceof THREE.Mesh&&o.userData.surveyId)meshes.push(o)})
+    const hidden:THREE.Mesh[]=[]
+    const dispose=(o:THREE.Object3D)=>o.traverse(x=>{if(x instanceof THREE.Mesh){x.geometry.dispose();for(const m of Array.isArray(x.material)?x.material:[x.material])m.dispose()}})
+    for(const mesh of meshes){
+      const p=records[mesh.userData.surveyId]?.productSpec
+      if(!p?.replace||!validProduct(p)||!mesh.visible)continue
+      const center=new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())
+      root.worldToLocal(center)
+      const place=(obj:THREE.Object3D)=>{if(!live){dispose(obj);return}obj.position.copy(center);obj.quaternion.copy(mesh.getWorldQuaternion(new THREE.Quaternion()).premultiply(root.getWorldQuaternion(new THREE.Quaternion()).invert()));group.add(obj);mesh.visible=false;hidden.push(mesh)}
+      if(p.asset){void(async()=>{try{const result=await supabase.storage.from(BUCKET).download(p.asset!);if(result.error)throw result.error;const gltf=await new GLTFLoader().parseAsync(await result.data.arrayBuffer(),'');const model=gltf.scene;const bounds=new THREE.Box3().setFromObject(model);const size=bounds.getSize(new THREE.Vector3());if(Math.min(size.x,size.y,size.z)<=0)throw Error('Invalid asset bounds');const wrapper=new THREE.Group();model.position.sub(bounds.getCenter(new THREE.Vector3()));wrapper.add(model);wrapper.scale.set(p.width/1000/size.x,p.height/1000/size.y,p.depth/1000/size.z);place(wrapper)}catch{if(live)place(proceduralProduct(p))}})()}
+      else place(proceduralProduct(p))
+    }
+    return()=>{live=false;root.remove(group);dispose(group);hidden.forEach(m=>{m.visible=true})}
+  },[records,objects,originalView,blob,showCeilings,showFurniture])
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
     if(survey.correction && (!survey.correction.offset.every(v=>Number.isFinite(v)&&Math.abs(v)<=20)||!survey.correction.scale.every(v=>Number.isFinite(v)&&v>=.01&&v<=10))){setSurveyStatus('Correction out of range.');return}
+    if(survey.productSpec?.replace&&!validProduct(survey.productSpec)){setSurveyStatus('Enter valid product dimensions before replacing geometry.');return}
     setSurveyStatus('Saving…')
     try{
       const path=await surveyPath(selected.id)
@@ -430,6 +484,23 @@ export default function Viewer({ blob, label }: Props) {
       <label>Local Y rotation (degrees)<input type="range" min="-180" max="180" step="1" value={survey.correction?.rotation||0} onChange={e=>setSurvey({...survey,correction:{...(survey.correction||defaultCorrection()),rotation:e.target.valueAsNumber},verified:false})}/>{survey.correction?.rotation||0}°</label>
       <label><input type="checkbox" checked={survey.correction?.hidden||false} onChange={e=>setSurvey({...survey,correction:{...(survey.correction||defaultCorrection()),hidden:e.target.checked},verified:false})}/> Hide incorrect captured component</label>
       <button type="button" onClick={()=>setSurvey({...survey,correction:defaultCorrection(),verified:false})}>Reset correction</button></details>
+      <details><summary>Product registry and 3D asset</summary>
+      <small>Specifications in millimeters. Enter manufacturer data or import researched JSON; no automatic web retrieval yet.</small>
+      {(['brand','model','source'] as const).map(k=><label key={k}>{k}<input value={product[k]} onChange={e=>updateProduct({...product,[k]:e.target.value})}/></label>)}
+      <label>Product type<select value={product.kind} onChange={e=>updateProduct({...product,kind:e.target.value})}>{['Refrigerator','Television','Washer','Dryer','Range','Microwave','Dishwasher','Other'].map(k=><option key={k}>{k}</option>)}</select></label>
+      {(['width','height','depth','clearance'] as const).map(k=><label key={k}>{k} (mm)<input type="number" min="0" max="10000" value={product[k]} onChange={e=>updateProduct({...product,[k]:Number(e.target.value)})}/></label>)}
+      <label>Finish color<input type="color" value={product.color} onChange={e=>updateProduct({...product,color:e.target.value})}/></label>
+      <label>Import researched specification JSON<textarea value={specImport} onChange={e=>setSpecImport(e.target.value)} placeholder='{"brand":"","model":"","kind":"Television","width":1200,"height":700,"depth":60,"source":"https://..."}'/></label>
+      <button onClick={()=>{try{const p=JSON.parse(specImport);const next={...product};for(const k of ['brand','model','kind','source','color'] as const)if(typeof p[k]==='string')next[k]=p[k];for(const k of ['width','height','depth','clearance'] as const)if(typeof p[k]==='number')next[k]=p[k];if(!validProduct(next))throw Error('Invalid dimensions');updateProduct(next);setProductStatus('Imported; review and save')}catch(e){setProductStatus(String(e))}}}>Import specifications</button>
+      <label>Private GLB asset<input type="file" accept=".glb" disabled={!surveyReady} onChange={e=>{const file=e.target.files?.[0];if(file)void uploadProductAsset(file)}}/></label>
+      {product.asset&&<button onClick={()=>updateProduct({...product,asset:undefined})}>Unlink imported model (use procedural model)</button>}
+      <label><input type="checkbox" checked={product.replace} onChange={e=>updateProduct({...product,replace:e.target.checked})}/> Replace scan component after saving</label>
+      <small>Replacement uses scan center and orientation; verify alignment. Generated details are approximate.</small>
+      <strong>Basic fit check</strong>
+      {['Opening width','Opening height','Opening depth'].map((k,i)=><label key={k}>{k} (mm)<input type="number" min="0" value={opening[i]} onChange={e=>setOpening(old=>old.map((v,j)=>j===i?Number(e.target.value):v))}/></label>)}
+      <small>{validProduct(product)&&opening.every(n=>n>0)?[product.width,product.height,product.depth].map((n,i)=>opening[i]-n-2*product.clearance).every(n=>n>=0)?'Fits rectangular envelope with entered uniform clearance':'Envelope conflict — check dimensions and clearance':'Enter measured opening and product dimensions'}. Does not check doors, ventilation, connections or installation rules.</small>
+      <small role="status">{productStatus}</small>
+      </details>
       <label>Notes <textarea value={survey.notes} onChange={e=>setSurvey({...survey,notes:e.target.value})}/></label>
       <label><input type="checkbox" checked={survey.verified} onChange={e=>setSurvey({...survey,verified:e.target.checked})}/> Physically verified</label>
       <button disabled={!surveyReady||surveyStatus==='Saving…'} onClick={()=>void saveSurvey()}>Save survey</button><small role="status">{surveyStatus}</small>
