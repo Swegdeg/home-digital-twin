@@ -23,9 +23,15 @@ function proceduralProduct(p:ProductSpec){
   return g
 }
 type RoomRegion={id:string;name:string;level:string;points:[number,number][];height:number}
-type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>}
+type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>;alignment?:{x:number;y:number;z:number;angle:number}}
 const emptySpatial=():SpatialData=>({rooms:[],elevations:{'First floor':0}})
 const polygonArea=(p:[number,number][])=>Math.abs(p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+v[0]*q[1]-q[0]*v[1]},0))/2
+const simplePolygon=(p:[number,number][])=>{
+ const cross=(a:number[],b:number[],c:number[])=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+ const on=(a:number[],b:number[],c:number[])=>Math.abs(cross(a,b,c))<1e-9&&c[0]>=Math.min(a[0],b[0])-1e-9&&c[0]<=Math.max(a[0],b[0])+1e-9&&c[1]>=Math.min(a[1],b[1])-1e-9&&c[1]<=Math.max(a[1],b[1])+1e-9
+ for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];if(Math.hypot(a[0]-b[0],a[1]-b[1])<1e-6)return false;for(let j=i+1;j<p.length;j++){if(j===i+1||(i===0&&j===p.length-1))continue;const c=p[j],d=p[(j+1)%p.length];if((cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0)||on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b))return false}}
+ return true
+}
 const perimeter=(p:[number,number][])=>p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+Math.hypot(v[0]-q[0],v[1]-q[1])},0)
 type Opening={id:string;kind:'Door'|'Window';offset:number;width:number;height:number;sill:number}
 type ArchWall={id:string;level:string;x:number;z:number;endX:number;endZ:number;height:number;thickness:number;openings:Opening[]}
@@ -64,6 +70,7 @@ export default function Viewer({ blob, label }: Props) {
   const planRef=useRef<SVGSVGElement>(null)
   const [planDraw,setPlanDraw]=useState(false)
   const [planStart,setPlanStart]=useState<[number,number]|null>(null)
+  const [alignmentDraft,setAlignmentDraft]=useState({x:0,y:0,z:0,angle:0})
   const [scanOpacity,setScanOpacity]=useState(100)
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
@@ -439,7 +446,7 @@ export default function Viewer({ blob, label }: Props) {
   },[blob])
   useEffect(()=>{
     let live=true;setSpatialReady(false);setSpatial(emptySpatial())
-    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text())}if(live){setSpatial(data);setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
+    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text())}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
   const saveSpatial=async(next:SpatialData)=>{
@@ -463,6 +470,16 @@ export default function Viewer({ blob, label }: Props) {
     root.traverse(o=>{if(o instanceof THREE.Mesh&&/^F1-M-/.test(o.userData.surveyId||'')){for(const m of Array.isArray(o.material)?o.material:[o.material]){if(!originals.has(m))originals.set(m,{opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite});m.opacity=originalView?1:scanOpacity/100;m.transparent=m.opacity<1;m.depthWrite=m.opacity===1;m.needsUpdate=true}}})
     return()=>{originals.forEach((v,m)=>{Object.assign(m,v);m.needsUpdate=true})}
   },[scanOpacity,objects,originalView,blob])
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects||originalView)return
+    const a=spatial.alignment;if(!a)return
+    // Move only original top-level scan branches, not generated architecture groups.
+    const branches=root.children.filter(child=>{let found=false;child.traverse(o=>{if(o instanceof THREE.Mesh&&/^F1-M-/.test(o.userData.surveyId||''))found=true});return found})
+    const matrix=new THREE.Matrix4().makeRotationY(a.angle*Math.PI/180);matrix.setPosition(a.x,a.y,a.z)
+    const saved=branches.map(o=>({o,p:o.position.clone(),q:o.quaternion.clone(),s:o.scale.clone()}))
+    branches.forEach(o=>{o.updateMatrix();o.matrix.premultiply(matrix);o.matrix.decompose(o.position,o.quaternion,o.scale)})
+    return()=>{saved.forEach(({o,p,q,s})=>{o.position.copy(p);o.quaternion.copy(q);o.scale.copy(s)})}
+  },[spatial.alignment,objects,originalView,blob])
   const downloadExport=(data:Blob,name:string)=>{const url=URL.createObjectURL(data);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
   const exportGeometry=async()=>{try{if(!modelRef.current)return;const result=await new GLTFExporter().parseAsync(modelRef.current,{binary:true,onlyVisible:true});if(result instanceof ArrayBuffer)downloadExport(new Blob([result],{type:'model/gltf-binary'}),'visible-model.glb')}catch(e){setArchStatus('Export failed: '+String(e))}}
   const persistWalls=async(next:ArchWall[])=>{
@@ -666,12 +683,13 @@ export default function Viewer({ blob, label }: Props) {
       <label>Room name<input value={regionName} onChange={e=>setRegionName(e.target.value)}/></label>
       <label>Boundary points (x,z; one pair per line)<textarea value={regionPoints} onChange={e=>setRegionPoints(e.target.value)}/></label>
       <label>Ceiling height (m)<input type="number" step=".01" value={regionHeight} onChange={e=>setRegionHeight(Number(e.target.value))}/></label>
-      <button disabled={!spatialReady} onClick={()=>{const points=regionPoints.trim().split(/\n/).map(l=>l.split(',').map(Number)) as [number,number][];if(!regionName.trim()||points.length<3||points.some(p=>p.length!==2||p.some(n=>!Number.isFinite(n)))||polygonArea(points)<=.01||!Number.isFinite(regionHeight)||regionHeight<=0){setSpatialStatus('Invalid room boundary or height');return}const r={id:regionId||crypto.randomUUID(),name:regionName,level:archLevel,points,height:regionHeight};void saveSpatial({...spatial,rooms:[...spatial.rooms.filter(p=>p.id!==r.id),r]})}}>Save room</button>
+      <button disabled={!spatialReady} onClick={()=>{const points=regionPoints.trim().split(/\n/).map(l=>l.split(',').map(Number)) as [number,number][];if(!regionName.trim()||points.length<3||points.some(p=>p.length!==2||p.some(n=>!Number.isFinite(n)))||!simplePolygon(points)||polygonArea(points)<=.01||!Number.isFinite(regionHeight)||regionHeight<=0){setSpatialStatus('Invalid room boundary or height');return}const r={id:regionId||crypto.randomUUID(),name:regionName,level:archLevel,points,height:regionHeight};void saveSpatial({...spatial,rooms:[...spatial.rooms.filter(p=>p.id!==r.id),r]})}}>Save room</button>
       <button onClick={()=>{setRegionId('');setRegionName('')}}>New room</button>
       {spatial.rooms.filter(r=>r.level===archLevel).map(r=><div key={r.id}><strong>{r.name}</strong><small> {polygonArea(r.points).toFixed(2)} m² · {perimeter(r.points).toFixed(2)} m perimeter · {(polygonArea(r.points)*r.height).toFixed(2)} m³</small><button onClick={()=>{setRegionId(r.id);setRegionName(r.name);setRegionPoints(r.points.map(p=>p.join(',')).join('\n'));setRegionHeight(r.height)}}>Edit</button><button disabled={!spatialReady} onClick={()=>{if(confirm('Remove room?'))void saveSpatial({...spatial,rooms:spatial.rooms.filter(p=>p.id!==r.id)})}}>Remove</button></div>)}
       <small role="status">{spatialStatus}</small>
       </details>
       <details><summary>Point measurement</summary><button onClick={()=>{measureMode.current=!measureMode.current;setMeasuring(measureMode.current);setMeasurePoints([])}}>{measuring?'Stop measuring':'Measure two points'}</button><small>{measuring?'Tap two visible surfaces in the 3D view. ':''}{measurePoints.length} / 2 points</small>{measurePoints.length===2&&<small>Distance: {Math.hypot(...measurePoints[0].map((v,i)=>v-measurePoints[1][i])).toFixed(3)} m (assuming scan meters); vertical: {Math.abs(measurePoints[0][1]-measurePoints[1][1]).toFixed(3)} m; horizontal: {Math.hypot(measurePoints[0][0]-measurePoints[1][0],measurePoints[0][2]-measurePoints[1][2]).toFixed(3)} m. Not physically verified.</small>}</details>
+      <details><summary>Scan alignment</summary><small>Translate and rotate the original scan branches relative to architectural geometry. Coordinates are in model meters; verify against physical reference points.</small>{(['x','y','z','angle'] as const).map(k=><label key={k}>{k==='angle'?'Yaw (degrees)':k+' offset (m)'}<input type="number" step={k==='angle'?1:.01} value={alignmentDraft[k]} onChange={e=>setAlignmentDraft(a=>({...a,[k]:Number(e.target.value)}))}/></label>)}<button disabled={!spatialReady} onClick={()=>{if(Object.values(alignmentDraft).every(Number.isFinite))void saveSpatial({...spatial,alignment:alignmentDraft})}}>Save scan alignment</button><button disabled={!spatialReady} onClick={()=>{const a={x:0,y:0,z:0,angle:0};setAlignmentDraft(a);void saveSpatial({...spatial,alignment:a})}}>Reset alignment</button></details>
       <label>Scan opacity {scanOpacity}%<input type="range" min="0" max="100" value={scanOpacity} onChange={e=>setScanOpacity(Number(e.target.value))}/></label>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
