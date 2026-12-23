@@ -62,6 +62,65 @@ function IssueRegister({uid}:{uid:string}) {
     </form><small role="status">{notice}</small>
   </section>
 }
+type SystemAsset = {id:string; title:string; room:string; system:string; status:string; notes:string}
+function SystemsRegister({uid}:{uid:string}) {
+  const [items,setItems]=useState<SystemAsset[]>([])
+  const [draft,setDraft]=useState<SystemAsset>({id:'',title:'',room:'',system:'Electrical',status:'Unverified',notes:''})
+  const [ready,setReady]=useState(false)
+  const [notice,setNotice]=useState('Loading systems…')
+  const [saving,setSaving]=useState(false)
+  const folder=uid+'/surveys/systems'
+  useEffect(()=>{
+    let live=true
+    void (async()=>{
+      try{
+        const bucket=supabase.storage.from(BUCKET)
+        const all:SystemAsset[]=[]
+        for(let offset=0;;offset+=100){
+          const result=await bucket.list(folder,{limit:100,offset})
+          if(result.error)throw result.error
+          for(const file of result.data.filter(x=>x.name.endsWith('.json'))){
+            const d=await bucket.download(folder+'/'+file.name)
+            if(d.error)throw d.error
+            all.push(JSON.parse(await d.data.text()))
+          }
+          if(result.data.length<100)break
+        }
+        if(live){setItems(all);setReady(true);setNotice('')}
+      }catch(e){if(live)setNotice('Unable to load systems: '+String(e instanceof Error?e.message:e))}
+    })()
+    return ()=>{live=false}
+  },[folder])
+  const save=async(e:FormEvent)=>{
+    e.preventDefault()
+    if(!ready||saving||!draft.title.trim()||!draft.room.trim())return
+    setSaving(true)
+    const record={...draft,id:draft.id||crypto.randomUUID()}
+    try{
+      const result=await supabase.storage.from(BUCKET).upload(folder+'/'+record.id+'.json',new Blob([JSON.stringify(record)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
+      if(result.error)throw result.error
+      setItems(old=>[...old.filter(x=>x.id!==record.id),record])
+      setDraft({id:'',title:'',room:'',system:'Electrical',status:'Unverified',notes:''})
+      setNotice('SystemAsset saved privately.')
+    }catch(e){setNotice('Save failed: '+String(e instanceof Error?e.message:e))}
+    finally{setSaving(false)}
+  }
+  return <section className="viewer-wrap survey-form" style={{padding:16,display:'grid',gap:12}}>
+    <h2>Building systems inventory</h2>
+    <p>{items.length} documented assets</p>
+    {items.map(item=><div key={item.id} style={{borderTop:'1px solid #40566a',padding:'12px 0'}}><strong>{item.title}</strong><p>{item.room} · {item.system} · {item.status}</p><p>{item.notes}</p><button onClick={()=>setDraft(item)} disabled={saving}>Edit asset</button></div>)}
+    <form onSubmit={save} style={{display:'grid',gap:10}}>
+      <strong>{draft.id?'Edit asset':'New system asset'}</strong>
+      <label>SystemAsset name / identifier<input required value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
+      <label>Room / location<input required value={draft.room} onChange={e=>setDraft({...draft,room:e.target.value})}/></label>
+      <label>Building system<select value={draft.system} onChange={e=>setDraft({...draft,system:e.target.value})}>{['Electrical','Plumbing','HVAC','Structural'].map(x=><option key={x}>{x}</option>)}</select></label>
+      <label>Status<select value={draft.status} onChange={e=>setDraft({...draft,status:e.target.value})}>{['Unverified','Observed','Professionally verified','Needs inspection'].map(x=><option key={x}>{x}</option>)}</select></label>
+      <label>Observed details / connections / inspection notes<textarea value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
+      <button disabled={!ready||saving} type="submit">{saving?'Saving…':'Save asset'}</button>
+      <button type="button" disabled={saving} onClick={()=>setDraft({id:'',title:'',room:'',system:'Electrical',status:'Unverified',notes:''})}>Clear form</button>
+    </form><small role="status">{notice}</small>
+  </section>
+}
 type Model = { name: string; path: string; size?: number }
 const MAX_BYTES = 50 * 1024 * 1024
 export default function App() {
@@ -78,6 +137,7 @@ export default function App() {
   const [active, setActive] = useState<Model | null>(null)
   const [blob, setBlob] = useState<Blob | null>(null)
   const [issuesOpen,setIssuesOpen]=useState(false)
+  const [systemsOpen,setSystemsOpen]=useState(false)
   const [sidebar, setSidebar] = useState(false)
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
@@ -146,5 +206,5 @@ export default function App() {
   if (booting || (session && checking)) return <div className="splash"><Box size={42}/><p>Opening private workspace…</p></div>
   if (!session) return <main className="login"><div className="login-brand"><div className="brand-icon"><Home size={27}/></div><h1>Home Digital Twin</h1><p>Private property and renovation workspace</p></div><form className="login-card" onSubmit={signIn}><div className="login-top"><LockKeyhole size={23}/><h2>Private access</h2></div><p>Sign in with your authorized account to view your home.</p><label>Email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /></label><button disabled={busy} type="submit" className="primary">{busy?'Signing in…':'Sign in securely'}</button>{message&&<p role="alert" className="error">{message}</p>}</form><footer><ShieldCheck size={15}/> Home models are stored privately, not on GitHub Pages.</footer></main>
   if (!allowed) return <main className="login"><div className="login-card"><ShieldCheck size={30}/><h2>Account authorization required</h2><p>Your account is signed in, but has not been added to the owner's allowlist. No home data has been loaded.</p>{message&&<p className="error">{message}</p>}<button className="primary" onClick={()=>supabase.auth.signOut()}>Sign out</button></div></main>
-  return <div className="shell"><aside className={'sidebar '+(sidebar?'open':'')}><div className="side-head"><div className="side-brand"><div className="brand-icon small"><Home size={19}/></div><div><b>Home Digital Twin</b><small>Private workspace</small></div></div><button className="mobile-close" onClick={()=>setSidebar(false)} aria-label="Close navigation"><X size={20}/></button></div><div className="nav-section"><span className="eyebrow">WORKSPACE</span><button className="nav-item active" onClick={()=>{setIssuesOpen(false);setSidebar(false)}}><Box size={18}/> Digital twin</button><button className="nav-item" onClick={()=>{setIssuesOpen(true);setSidebar(false)}}><AlertTriangle size={18}/> Property issues</button><div className="nav-item muted"><Layers size={18}/> Renovation studio <small>Soon</small></div></div><div className="side-models"><div className="section-heading"><span>YOUR MODELS</span><span>{models.length}</span></div>{models.length===0?<p className="empty">No models uploaded yet.</p>:models.map(m=><button key={m.path} className={'model-link '+(active?.path===m.path?'selected':'')} onClick={()=>void load(m)}><Box size={16}/><span title={m.name}>{m.name}</span></button>)}</div><div className="side-foot"><div className="account"><ShieldCheck size={16}/><span title={session.user.email}>{session.user.email}</span></div><button className="signout" onClick={()=>void supabase.auth.signOut()}><LogOut size={16}/> Sign out</button></div></aside>{sidebar&&<button className="scrim" onClick={()=>setSidebar(false)} aria-label="Close menu"/>}<main className="main"><header className="topbar"><button className="menu-button" onClick={()=>setSidebar(true)} aria-label="Open menu"><Menu size={23}/></button><div><h1>Digital Twin</h1><p>First floor · Existing conditions</p></div><label className={'upload '+(busy?'disabled':'')}><Upload size={17}/><span>{busy?'Uploading…':'Upload GLB'}</span><input aria-label="Upload a private GLB model" type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></header><div className="content">{message&&<div role="status" className="notice"><AlertTriangle size={17}/>{message}<button onClick={()=>setMessage('')} aria-label="Dismiss notification"><X size={16}/></button></div>}<div className="page-intro"><div><span className="eyebrow">PROPERTY MODEL</span><h2>{active?.name||'Your home, in 3D'}</h2><p>Securely view your LiDAR scans and begin planning renovations.</p></div><div className="private-pill"><LockKeyhole size={15}/> Private access</div></div>{issuesOpen?<IssueRegister uid={session.user.id}/>:blob&&active?<Viewer blob={blob} label={active.name}/>:<div className="blank"><div className="blank-icon"><Box size={38}/></div><h3>{active?'Loading model…':'Your first model belongs here'}</h3><p>{active?'Downloading your private scan.':'Upload your first-floor Polycam GLB scan to start exploring the house in 3D.'}</p><label className={'primary upload-big '+(busy?'disabled':'')}><Upload size={17}/> {busy?'Uploading…':'Upload first-floor GLB'}<input type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></div>}<div className="info-row"><div><strong>Existing condition</strong><span>Scans are reference geometry, not verified measurements.</span></div><div><strong>Garage</strong><span>Incomplete — awaiting additional scan.</span></div><div><strong>Security</strong><span>Models are fetched only after authorization.</span></div></div></div></main></div>
+  return <div className="shell"><aside className={'sidebar '+(sidebar?'open':'')}><div className="side-head"><div className="side-brand"><div className="brand-icon small"><Home size={19}/></div><div><b>Home Digital Twin</b><small>Private workspace</small></div></div><button className="mobile-close" onClick={()=>setSidebar(false)} aria-label="Close navigation"><X size={20}/></button></div><div className="nav-section"><span className="eyebrow">WORKSPACE</span><button className="nav-item active" onClick={()=>{setIssuesOpen(false);setSystemsOpen(false);setSidebar(false)}}><Box size={18}/> Digital twin</button><button className="nav-item" onClick={()=>{setIssuesOpen(true);setSystemsOpen(false);setSidebar(false)}}><AlertTriangle size={18}/> Property issues</button><button className="nav-item" onClick={()=>{setSystemsOpen(true);setIssuesOpen(false);setSidebar(false)}}><Layers size={18}/> Building systems</button><div className="nav-item muted"><Layers size={18}/> Renovation studio <small>Soon</small></div></div><div className="side-models"><div className="section-heading"><span>YOUR MODELS</span><span>{models.length}</span></div>{models.length===0?<p className="empty">No models uploaded yet.</p>:models.map(m=><button key={m.path} className={'model-link '+(active?.path===m.path?'selected':'')} onClick={()=>void load(m)}><Box size={16}/><span title={m.name}>{m.name}</span></button>)}</div><div className="side-foot"><div className="account"><ShieldCheck size={16}/><span title={session.user.email}>{session.user.email}</span></div><button className="signout" onClick={()=>void supabase.auth.signOut()}><LogOut size={16}/> Sign out</button></div></aside>{sidebar&&<button className="scrim" onClick={()=>setSidebar(false)} aria-label="Close menu"/>}<main className="main"><header className="topbar"><button className="menu-button" onClick={()=>setSidebar(true)} aria-label="Open menu"><Menu size={23}/></button><div><h1>Digital Twin</h1><p>First floor · Existing conditions</p></div><label className={'upload '+(busy?'disabled':'')}><Upload size={17}/><span>{busy?'Uploading…':'Upload GLB'}</span><input aria-label="Upload a private GLB model" type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></header><div className="content">{message&&<div role="status" className="notice"><AlertTriangle size={17}/>{message}<button onClick={()=>setMessage('')} aria-label="Dismiss notification"><X size={16}/></button></div>}<div className="page-intro"><div><span className="eyebrow">PROPERTY MODEL</span><h2>{active?.name||'Your home, in 3D'}</h2><p>Securely view your LiDAR scans and begin planning renovations.</p></div><div className="private-pill"><LockKeyhole size={15}/> Private access</div></div>{systemsOpen?<SystemsRegister uid={session.user.id}/>:issuesOpen?<IssueRegister uid={session.user.id}/>:blob&&active?<Viewer blob={blob} label={active.name}/>:<div className="blank"><div className="blank-icon"><Box size={38}/></div><h3>{active?'Loading model…':'Your first model belongs here'}</h3><p>{active?'Downloading your private scan.':'Upload your first-floor Polycam GLB scan to start exploring the house in 3D.'}</p><label className={'primary upload-big '+(busy?'disabled':'')}><Upload size={17}/> {busy?'Uploading…':'Upload first-floor GLB'}<input type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></div>}<div className="info-row"><div><strong>Existing condition</strong><span>Scans are reference geometry, not verified measurements.</span></div><div><strong>Garage</strong><span>Incomplete — awaiting additional scan.</span></div><div><strong>Security</strong><span>Models are fetched only after authorization.</span></div></div></div></main></div>
 }
