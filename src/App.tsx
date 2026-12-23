@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Box, Home, Layers, LockKeyhole, LogOut, Menu, Upload, ShieldCheck, AlertTriangle, X } from 'lucide-react'
 import { BUCKET, supabase } from './supabase'
@@ -6,6 +6,7 @@ import Viewer from './Viewer'
 type Model = { name: string; path: string; size?: number }
 const MAX_BYTES = 50 * 1024 * 1024
 export default function App() {
+  const currentUser = useRef<string | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [booting, setBooting] = useState(true)
   const [allowed, setAllowed] = useState(false)
@@ -19,12 +20,19 @@ export default function App() {
   const [blob, setBlob] = useState<Blob | null>(null)
   const [sidebar, setSidebar] = useState(false)
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setBooting(false) })
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => { setSession(next); setAllowed(false); setBlob(null); setActive(null); setModels([]); setMessage('') })
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+      const id = next?.user.id ?? null
+      if (currentUser.current !== id) {
+        currentUser.current = id
+        setAllowed(false); setChecking(Boolean(id)); setBlob(null); setActive(null); setModels([]); setMessage('')
+      }
+      setSession(next)
+      setBooting(false)
+    })
     return () => data.subscription.unsubscribe()
   }, [])
   useEffect(() => {
-    if (!session?.user?.id) return
+    if (!session?.user?.id) { setChecking(false); return }
     let live = true
     setChecking(true)
     supabase.from('allowed_users').select('user_id').eq('user_id', session.user.id).maybeSingle()
@@ -42,6 +50,7 @@ export default function App() {
     if (!id) return
     const { data, error } = await supabase.storage.from(BUCKET).list(id, { limit: 100, sortBy: { column: 'name', order: 'asc' } })
     if (error) { setMessage('Unable to list models. Check the private storage bucket and security policies.'); return }
+    if (currentUser.current !== id) return
     setModels((data || []).filter(f => f.name.toLowerCase().endsWith('.glb')).map(f => ({ name: f.name, path: id + '/' + f.name, size: f.metadata?.size })))
   }
   async function signIn(e: FormEvent) {
@@ -53,6 +62,7 @@ export default function App() {
   async function load(model: Model) {
     setMessage(''); setActive(model); setBlob(null)
     const { data, error } = await supabase.storage.from(BUCKET).download(model.path)
+    if (currentUser.current !== model.path.split('/')[0]) return
     if (error || !data) { setMessage('Model could not be downloaded. Check storage permissions.'); return }
     setBlob(data)
     setSidebar(false)
