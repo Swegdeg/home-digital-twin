@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { Box, Home, Layers, LockKeyhole, LogOut, Menu, Upload, ShieldCheck, AlertTriangle, X } from 'lucide-react'
 import { BUCKET, supabase } from './supabase'
@@ -44,7 +44,7 @@ export default function App() {
     if (error) { setMessage('Unable to list models. Check the private storage bucket and security policies.'); return }
     setModels((data || []).filter(f => f.name.toLowerCase().endsWith('.glb')).map(f => ({ name: f.name, path: id + '/' + f.name, size: f.metadata?.size })))
   }
-  async function signIn(e: React.FormEvent) {
+  async function signIn(e: FormEvent) {
     e.preventDefault(); setBusy(true); setMessage('')
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) setMessage('Unable to sign in. Check your credentials.')
