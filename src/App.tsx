@@ -1,0 +1,80 @@
+import { useEffect, useState, type ChangeEvent } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import { Box, Home, Layers, LockKeyhole, LogOut, Menu, Upload, ShieldCheck, AlertTriangle, X } from 'lucide-react'
+import { BUCKET, supabase } from './supabase'
+import Viewer from './Viewer'
+type Model = { name: string; path: string; size?: number }
+const MAX_BYTES = 50 * 1024 * 1024
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  const [booting, setBooting] = useState(true)
+  const [allowed, setAllowed] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [models, setModels] = useState<Model[]>([])
+  const [active, setActive] = useState<Model | null>(null)
+  const [blob, setBlob] = useState<Blob | null>(null)
+  const [sidebar, setSidebar] = useState(false)
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setBooting(false) })
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => { setSession(next); setAllowed(false); setBlob(null); setActive(null); setModels([]); setMessage('') })
+    return () => data.subscription.unsubscribe()
+  }, [])
+  useEffect(() => {
+    if (!session?.user?.id) return
+    let live = true
+    setChecking(true)
+    supabase.from('allowed_users').select('user_id').eq('user_id', session.user.id).maybeSingle()
+      .then(({ data, error }) => {
+        if (!live) return
+        setAllowed(Boolean(data && !error))
+        setChecking(false)
+        if (error) setMessage('Security setup is incomplete. Apply the Supabase SQL setup before signing in.')
+      })
+    return () => { live = false }
+  }, [session?.user?.id])
+  useEffect(() => { if (allowed && session) void refresh() }, [allowed, session?.user?.id])
+  async function refresh() {
+    const id = (await supabase.auth.getUser()).data.user?.id
+    if (!id) return
+    const { data, error } = await supabase.storage.from(BUCKET).list(id, { limit: 100, sortBy: { column: 'name', order: 'asc' } })
+    if (error) { setMessage('Unable to list models. Check the private storage bucket and security policies.'); return }
+    setModels((data || []).filter(f => f.name.toLowerCase().endsWith('.glb')).map(f => ({ name: f.name, path: id + '/' + f.name, size: f.metadata?.size })))
+  }
+  async function signIn(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setMessage('')
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) setMessage('Unable to sign in. Check your credentials.')
+    setBusy(false)
+  }
+  async function load(model: Model) {
+    setMessage(''); setActive(model); setBlob(null)
+    const { data, error } = await supabase.storage.from(BUCKET).download(model.path)
+    if (error || !data) { setMessage('Model could not be downloaded. Check storage permissions.'); return }
+    setBlob(data)
+    setSidebar(false)
+  }
+  async function upload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    e.target.value = ''
+    if (!file.name.toLowerCase().endsWith('.glb')) { setMessage('Select a .glb model file.'); return }
+    if (file.size > MAX_BYTES) { setMessage('Model exceeds the initial 50 MB limit.'); return }
+    const userId = session?.user?.id
+    if (!userId || !allowed) return
+    setBusy(true); setMessage('')
+    const safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, '_')
+    const { error } = await supabase.storage.from(BUCKET).upload(userId + '/' + safeName, file, { contentType: 'model/gltf-binary', upsert: false })
+    setBusy(false)
+    if (error) { setMessage(error.message.includes('already exists') ? 'A model with that filename already exists. Rename your new version before uploading.' : 'Upload failed. Check Supabase Storage permissions and limits.'); return }
+    setMessage('Model uploaded to private storage.')
+    await refresh()
+  }
+  if (booting || (session && checking)) return <div className="splash"><Box size={42}/><p>Opening private workspace…</p></div>
+  if (!session) return <main className="login"><div className="login-brand"><div className="brand-icon"><Home size={27}/></div><h1>Home Digital Twin</h1><p>Private property and renovation workspace</p></div><form className="login-card" onSubmit={signIn}><div className="login-top"><LockKeyhole size={23}/><h2>Private access</h2></div><p>Sign in with your authorized account to view your home.</p><label>Email<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /></label><button disabled={busy} type="submit" className="primary">{busy?'Signing in…':'Sign in securely'}</button>{message&&<p role="alert" className="error">{message}</p>}</form><footer><ShieldCheck size={15}/> Home models are stored privately, not on GitHub Pages.</footer></main>
+  if (!allowed) return <main className="login"><div className="login-card"><ShieldCheck size={30}/><h2>Account authorization required</h2><p>Your account is signed in, but has not been added to the owner's allowlist. No home data has been loaded.</p>{message&&<p className="error">{message}</p>}<button className="primary" onClick={()=>supabase.auth.signOut()}>Sign out</button></div></main>
+  return <div className="shell"><aside className={'sidebar '+(sidebar?'open':'')}><div className="side-head"><div className="side-brand"><div className="brand-icon small"><Home size={19}/></div><div><b>Home Digital Twin</b><small>Private workspace</small></div></div><button className="mobile-close" onClick={()=>setSidebar(false)} aria-label="Close navigation"><X size={20}/></button></div><div className="nav-section"><span className="eyebrow">WORKSPACE</span><button className="nav-item active"><Box size={18}/> Digital twin</button><div className="nav-item muted"><Layers size={18}/> Renovation studio <small>Soon</small></div></div><div className="side-models"><div className="section-heading"><span>YOUR MODELS</span><span>{models.length}</span></div>{models.length===0?<p className="empty">No models uploaded yet.</p>:models.map(m=><button key={m.path} className={'model-link '+(active?.path===m.path?'selected':'')} onClick={()=>void load(m)}><Box size={16}/><span title={m.name}>{m.name}</span></button>)}</div><div className="side-foot"><div className="account"><ShieldCheck size={16}/><span title={session.user.email}>{session.user.email}</span></div><button className="signout" onClick={()=>void supabase.auth.signOut()}><LogOut size={16}/> Sign out</button></div></aside>{sidebar&&<button className="scrim" onClick={()=>setSidebar(false)} aria-label="Close menu"/>}<main className="main"><header className="topbar"><button className="menu-button" onClick={()=>setSidebar(true)} aria-label="Open menu"><Menu size={23}/></button><div><h1>Digital Twin</h1><p>First floor · Existing conditions</p></div><label className={'upload '+(busy?'disabled':'')}><Upload size={17}/><span>{busy?'Uploading…':'Upload GLB'}</span><input aria-label="Upload a private GLB model" type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></header><div className="content">{message&&<div role="status" className="notice"><AlertTriangle size={17}/>{message}<button onClick={()=>setMessage('')} aria-label="Dismiss notification"><X size={16}/></button></div>}<div className="page-intro"><div><span className="eyebrow">PROPERTY MODEL</span><h2>{active?.name||'Your home, in 3D'}</h2><p>Securely view your LiDAR scans and begin planning renovations.</p></div><div className="private-pill"><LockKeyhole size={15}/> Private access</div></div>{blob&&active?<Viewer blob={blob} label={active.name}/>:<div className="blank"><div className="blank-icon"><Box size={38}/></div><h3>{active?'Loading model…':'Your first model belongs here'}</h3><p>{active?'Downloading your private scan.':'Upload your first-floor Polycam GLB scan to start exploring the house in 3D.'}</p><label className={'primary upload-big '+(busy?'disabled':'')}><Upload size={17}/> {busy?'Uploading…':'Upload first-floor GLB'}<input type="file" accept=".glb,model/gltf-binary" onChange={upload} disabled={busy}/></label></div>}<div className="info-row"><div><strong>Existing condition</strong><span>Scans are reference geometry, not verified measurements.</span></div><div><strong>Garage</strong><span>Incomplete — awaiting additional scan.</span></div><div><strong>Security</strong><span>Models are fetched only after authorization.</span></div></div></div></main></div>
+}
