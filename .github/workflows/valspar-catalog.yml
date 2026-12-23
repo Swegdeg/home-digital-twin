@@ -1,0 +1,34 @@
+name: Valspar Paint Catalog
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Number of color pages (10 for test, 0 for full catalog)'
+        default: '10'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: valspar-catalog
+  cancel-in-progress: false
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 beautifulsoup4==4.13.5
+      - name: Extract catalog
+        env:
+          CRAWL_LIMIT: ${{ inputs.limit }}
+        run: python scripts/valspar_catalog.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: valspar-catalog
+          path: catalog-output/
+          retention-days: 7
