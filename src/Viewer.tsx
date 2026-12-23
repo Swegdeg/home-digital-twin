@@ -14,6 +14,11 @@ export default function Viewer({ blob, label }: Props) {
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
   const [objects, setObjects] = useState(0)
+  const [selected, setSelected] = useState<{name:string; dimensions:string} | null>(null)
+  const [color, setColor] = useState('#b5b5b5')
+  const selectedRef = useRef<THREE.Mesh | null>(null)
+  const modeRef = useRef<'overhead' | 'angled'>('overhead')
+  const [mode, setMode] = useState<'overhead' | 'angled'>('overhead')
   const fitRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     const host = container.current
@@ -50,7 +55,7 @@ export default function Viewer({ blob, label }: Props) {
       const horizontal = Math.atan(Math.tan(vertical) * camera.aspect)
       const distance = sphere.radius / Math.sin(Math.min(vertical, horizontal)) * 1.12
       controls.target.copy(sphere.center)
-      camera.position.copy(sphere.center).add(new THREE.Vector3(.28, 1, .38).normalize().multiplyScalar(distance))
+      camera.position.copy(sphere.center).add((modeRef.current === 'overhead' ? new THREE.Vector3(.001, 1, .001) : new THREE.Vector3(.65, .8, .85)).normalize().multiplyScalar(distance))
       camera.near = Math.max(.001, distance / 1000)
       camera.far = distance * 30
       controls.maxDistance = distance * 8
@@ -62,6 +67,30 @@ export default function Viewer({ blob, label }: Props) {
       controls.saveState()
     }
     fitRef.current = fit
+    let down = {x:0,y:0}
+    const pointerDown = (e: PointerEvent) => { down = {x:e.clientX,y:e.clientY} }
+    const pointerUp = (e: PointerEvent) => {
+      if (!e.isPrimary || Math.hypot(e.clientX-down.x,e.clientY-down.y)>8 || !modelRef.current) return
+      const rect = renderer.domElement.getBoundingClientRect()
+      const ray = new THREE.Raycaster()
+      ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1),camera)
+      const hit = ray.intersectObject(modelRef.current,true).find(h => {
+        let o: THREE.Object3D | null = h.object
+        while(o) { if(!o.visible) return false; o=o.parent }
+        return h.object instanceof THREE.Mesh
+      })
+      const mesh = hit?.object as THREE.Mesh | undefined
+      selectedRef.current = mesh ?? null
+      if (!mesh) {setSelected(null); return}
+      const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
+      setSelected({name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
+      const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
+      if ('color' in mat && mat.color instanceof THREE.Color) setColor('#'+mat.color.getHexString())
+    }
+    renderer.domElement.addEventListener('pointerdown',pointerDown)
+    renderer.domElement.addEventListener('pointerup',pointerUp)
+    setSelected(null)
+    selectedRef.current = null
     let raf = 0
     const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; fit() }
     const observer = new ResizeObserver(resize)
@@ -84,6 +113,9 @@ export default function Viewer({ blob, label }: Props) {
     return () => {
       disposed = true
       fitRef.current = null
+      renderer.domElement.removeEventListener('pointerdown',pointerDown)
+      renderer.domElement.removeEventListener('pointerup',pointerUp)
+      selectedRef.current = null
       URL.revokeObjectURL(url)
       cancelAnimationFrame(raf)
       observer.disconnect()
@@ -110,9 +142,26 @@ export default function Viewer({ blob, label }: Props) {
     })
   }, [showCeilings, showFurniture, objects])
   const reset = () => fitRef.current?.()
+  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);reset()}
+  const paint = (value:string) => {
+    setColor(value)
+    const mesh=selectedRef.current
+    if(!mesh)return
+    const recolor=(m:THREE.Material)=>{
+      const copy=m.clone()
+      if('color' in copy && copy.color instanceof THREE.Color)copy.color.set(value)
+      return copy
+    }
+    mesh.material=Array.isArray(mesh.material)?mesh.material.map(recolor):recolor(mesh.material)
+  }
   return <section className="viewer-wrap" aria-label="3D model viewer">
     <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
+    <div style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button></div>
     <div className="canvas" ref={container} role="img" aria-label="Interactive 3D model. Drag to orbit, pinch to zoom and use two fingers to pan."/>
+    <div style={{padding:12,borderTop:'1px solid #304657',display:'grid',gap:8}}>
+      <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
+      {selected && <><small>{selected.dimensions}</small><label style={{display:'flex',alignItems:'center',gap:12}}>Preview color <input type="color" value={color} onChange={e=>paint(e.target.value)}/></label><small>Temporary preview only. Original scan is unchanged.</small></>}
+    </div>
     {error && <p className="view-error">{error}</p>}
     <div className="viewer-bottom"><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
