@@ -1,3 +1,4 @@
+import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -42,7 +43,7 @@ function wallValid(w:ArchWall){const l=wallLength(w);return [w.x,w.z,w.endX,w.en
 type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
-type Survey = {productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+type Survey = {proposedPaint?:PaintAssignment;productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
@@ -100,6 +101,11 @@ export default function Viewer({ blob, label }: Props) {
     const size=new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
     setSelected({id,name:mesh.name||mesh.parent?.name||'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
   }
+  const [catalog,setCatalog]=useState<PaintColor[]>([])
+  const [catalogStatus,setCatalogStatus]=useState('')
+  const [paintBrand,setPaintBrand]=useState<PaintColor['brand']>('Sherwin-Williams')
+  const [paintQuery,setPaintQuery]=useState('')
+  const [paintSheen,setPaintSheen]=useState<Sheen>('Eggshell')
   const [survey,setSurvey] = useState<Survey>(blank)
   const [productStatus,setProductStatus]=useState('')
   const [specImport,setSpecImport]=useState('')
@@ -567,6 +573,13 @@ export default function Viewer({ blob, label }: Props) {
   }
   const reset = () => fitRef.current?.()
   const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);reset()}
+  useEffect(()=>{let live=true;void loadPaintCatalog().then(rows=>{if(live){setCatalog(rows);setCatalogStatus(rows.length+' cached colors')}}).catch(e=>{if(live)setCatalogStatus(String(e))});return()=>{live=false}},[])
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects||originalView)return
+    const changed:{mesh:THREE.Mesh;original:THREE.Material|THREE.Material[];painted:THREE.MeshStandardMaterial}[]=[]
+    root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const r=selected?.id===o.userData.surveyId&&surveyReady?survey:records[o.userData.surveyId];const p=r?.proposedPaint;if(!p||r.category!=='Wall')return;const original=o.material;const painted=new THREE.MeshStandardMaterial({color:p.hex,roughness:sheenRoughness[p.sheen]??.75,metalness:0,side:THREE.DoubleSide,opacity:scanOpacity/100,transparent:scanOpacity<100,depthWrite:scanOpacity===100});o.material=Array.isArray(original)?original.map(()=>painted):painted;changed.push({mesh:o,original,painted})})
+    return()=>{for(const {mesh,original,painted} of changed){mesh.material=original;painted.dispose()}}
+  },[objects,records,selected,surveyReady,survey,originalView,scanOpacity,blob])
   const paint = (value:string) => {
     setColor(value)
     const mesh=selectedRef.current
@@ -596,6 +609,16 @@ export default function Viewer({ blob, label }: Props) {
       <small>Record observed conditions, not proposed renovation colors.</small>
       <label>Material <select value={survey.material||''} onChange={e=>setSurvey({...survey,material:e.target.value,verified:false})}><option value="">Unknown / not recorded</option>{['Drywall','Plaster','Wood','Engineered wood','Laminate','Vinyl','Carpet','Ceramic tile','Porcelain tile','Stone','Concrete','Brick','Metal','Glass','Plastic','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
       <label>Finish / sheen<input value={survey.finish||''} onChange={e=>setSurvey({...survey,finish:e.target.value,verified:false})} placeholder="e.g. satin paint, sealed wood"/></label>
+      {survey.category==='Wall'&&<details open><summary>Manufacturer paint preview</summary>
+      <small>Proposed finish only. Save survey to retain the assignment. Original scan view restores the captured appearance.</small>
+      <label>Import cached paint catalog (JSON)<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];if(f)void(async()=>{try{setCatalogStatus('Importing…');const rows=await savePaintCatalog([...catalog,...JSON.parse(await f.text())]);setCatalog(rows);setCatalogStatus(rows.length+' cached colors')}catch(e){setCatalogStatus(String(e))}})();e.target.value=''}}/></label>
+      <small role="status">{catalogStatus}</small>
+      <label>Manufacturer<select value={paintBrand} onChange={e=>setPaintBrand(e.target.value as PaintColor['brand'])}><option>Sherwin-Williams</option><option>Valspar</option></select></label>
+      <label>Search name or code<input value={paintQuery} onChange={e=>setPaintQuery(e.target.value)}/></label>
+      <label>Simulated sheen<select value={survey.proposedPaint?.sheen||paintSheen} onChange={e=>{const sheen=e.target.value as Sheen;setPaintSheen(sheen);setSurvey(old=>({...old,proposedPaint:old.proposedPaint?{...old.proposedPaint,sheen}:undefined}))}}>{Object.keys(sheenRoughness).map(s=><option key={s}>{s}</option>)}</select></label>
+      {catalog.filter(p=>p.brand===paintBrand&&(p.name+' '+p.code).toLowerCase().includes(paintQuery.toLowerCase())).slice(0,30).map(p=><button key={p.code} disabled={!surveyReady} onClick={()=>setSurvey(old=>({...old,proposedPaint:{...p,sheen:old.proposedPaint?.sheen||paintSheen}}))}><span style={{display:'inline-block',width:24,height:24,background:p.hex,border:'1px solid #888',verticalAlign:'middle',marginRight:8}}/>{p.name} · {p.code}</button>)}
+      {survey.proposedPaint&&<div><strong>{survey.proposedPaint.brand} {survey.proposedPaint.name} · {survey.proposedPaint.sheen}</strong><small> {survey.proposedPaint.hex}</small><button onClick={()=>setSurvey(old=>({...old,proposedPaint:undefined}))}>Remove proposed paint</button></div>}
+      </details>}
       <label>Existing color / color code<input value={survey.existingColor||''} onChange={e=>setSurvey({...survey,existingColor:e.target.value,verified:false})} placeholder="Observed color or manufacturer code"/></label>
       <label>Manufacturer / product<input value={survey.product||''} onChange={e=>setSurvey({...survey,product:e.target.value,verified:false})} placeholder="If known"/></label>
       <details><summary>Existing geometry correction (advanced)</summary>
