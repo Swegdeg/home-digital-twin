@@ -21,6 +21,11 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
+type Opening={id:string;kind:'Door'|'Window';offset:number;width:number;height:number;sill:number}
+type ArchWall={id:string;level:string;x:number;z:number;endX:number;endZ:number;height:number;thickness:number;openings:Opening[]}
+const newWall=():ArchWall=>({id:crypto.randomUUID(),level:'First floor',x:0,z:0,endX:3,endZ:0,height:2.44,thickness:.114,openings:[]})
+function wallLength(w:ArchWall){return Math.hypot(w.endX-w.x,w.endZ-w.z)}
+function wallValid(w:ArchWall){const l=wallLength(w);return [w.x,w.z,w.endX,w.endZ,w.height,w.thickness].every(Number.isFinite)&&l>.01&&w.height>.01&&w.thickness>.01&&w.openings.every(o=>[o.offset,o.width,o.height,o.sill].every(Number.isFinite)&&o.offset>=0&&o.width>0&&o.height>0&&o.sill>=0&&o.offset+o.width<=l&&o.sill+o.height<=w.height)&&w.openings.every((o,i)=>w.openings.slice(i+1).every(p=>o.offset+o.width<=p.offset||p.offset+p.width<=o.offset||o.sill+o.height<=p.sill||p.sill+p.height<=o.sill))}
 type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
@@ -39,6 +44,12 @@ export default function Viewer({ blob, label }: Props) {
   const [showCeilings, setShowCeilings] = useState(false)
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
+  const [walls,setWalls]=useState<ArchWall[]>([])
+  const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
+  const [archReady,setArchReady]=useState(false)
+  const [archStatus,setArchStatus]=useState('')
+  const [archLevel,setArchLevel]=useState('First floor')
+  const [archSnap,setArchSnap]=useState(true)
   const [objects, setObjects] = useState(0)
   const [selected, setSelected] = useState<{id:string; name:string; dimensions:string} | null>(null)
   const [records,setRecords] = useState<Record<string,Survey>>({})
@@ -397,6 +408,31 @@ export default function Viewer({ blob, label }: Props) {
     }catch(e){setReviewStatus('Save failed: '+String(e))}
     finally{setReviewReady(true)}
   }
+  useEffect(()=>{
+    let live=true;setArchReady(false);setWalls([])
+    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text());if(!Array.isArray(data)||!data.every(wallValid))throw Error('Invalid architecture data')}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
+    return()=>{live=false}
+  },[blob])
+  const persistWalls=async(next:ArchWall[])=>{
+    if(!archReady||!next.every(wallValid)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
+    setArchReady(false)
+    try{const path=await surveyPath('architecture-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setWalls(next);setArchStatus('Saved')}catch(e){setArchStatus(String(e))}finally{setArchReady(true)}
+  }
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects||originalView)return
+    const group=new THREE.Group();root.add(group)
+    const material=new THREE.MeshStandardMaterial({color:0xc9c5b9})
+    for(const w of walls.filter(w=>w.level===archLevel)){
+      const l=wallLength(w),shape=new THREE.Shape();shape.moveTo(0,0);shape.lineTo(l,0);shape.lineTo(l,w.height);shape.lineTo(0,w.height);shape.closePath()
+      // Split at opening edges, producing solid rectangular cells without boolean operations.
+      const xs=[...new Set([0,l,...w.openings.flatMap(o=>[o.offset,o.offset+o.width])])].sort((a,b)=>a-b)
+      const ys=[...new Set([0,w.height,...w.openings.flatMap(o=>[o.sill,o.sill+o.height])])].sort((a,b)=>a-b)
+      const wall=new THREE.Group();wall.position.set(w.x,0,w.z);wall.rotation.y=-Math.atan2(w.endZ-w.z,w.endX-w.x)
+      for(let i=0;i<xs.length-1;i++)for(let j=0;j<ys.length-1;j++){const x=(xs[i]+xs[i+1])/2,y=(ys[j]+ys[j+1])/2;if(w.openings.some(o=>x>o.offset&&x<o.offset+o.width&&y>o.sill&&y<o.sill+o.height))continue;const m=new THREE.Mesh(new THREE.BoxGeometry(xs[i+1]-xs[i],ys[j+1]-ys[j],w.thickness),material);m.position.set(x,y,0);wall.add(m)}
+      group.add(wall)
+    }
+    return()=>{root.remove(group);group.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});material.dispose()}
+  },[walls,archLevel,objects,originalView,blob])
   const uploadProductAsset=async(file:File)=>{
     if(!selected||!surveyReady)return
     if(!file.name.toLowerCase().endsWith('.glb')||file.size>30*1024*1024){setProductStatus('Choose a self-contained GLB under 30 MB');return}
@@ -546,6 +582,21 @@ export default function Viewer({ blob, label }: Props) {
       <label>Missing items / limitations<textarea disabled={!reviewReady} value={review.notes} onChange={e=>updateReview({...review,notes:e.target.value})}/></label>
       <small>{Object.values(records).filter(r=>r.room===reviewRoom&&r.verified).length} physically verified captured components / {Object.values(records).filter(r=>r.room===reviewRoom).length} documented in this room</small>
       <button disabled={!reviewReady} onClick={()=>void saveReview()}>Save room verification</button><small role="status">{reviewStatus}</small>
+      </details>
+      <details><summary>Architectural wall editor</summary>
+      <small>Independent geometry in scan-local meters. Floor elevations are not yet aligned. Original scan is preserved.</small>
+      <label>Level<select value={archLevel} onChange={e=>{setArchLevel(e.target.value);setWallDraft({...newWall(),level:e.target.value})}}>{['Basement','First floor','Second floor','Attic','Exterior'].map(l=><option key={l}>{l}</option>)}</select></label>
+      <label><input type="checkbox" checked={archSnap} onChange={e=>setArchSnap(e.target.checked)}/> Snap coordinates to 5 cm grid on save</label>
+      {(['x','z','endX','endZ','height','thickness'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={wallDraft[k]} onChange={e=>setWallDraft(w=>({...w,[k]:Number(e.target.value)}))}/></label>)}
+      <small>Wall length: {wallLength(wallDraft).toFixed(3)} m</small>
+      {wallDraft.openings.map(o=><div key={o.id}><label>Opening<select value={o.kind} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,kind:e.target.value as Opening['kind']}:p)}))}><option>Door</option><option>Window</option></select></label>{(['offset','width','height','sill'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={o[k]} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,[k]:Number(e.target.value)}:p)}))}/></label>)}<button onClick={()=>setWallDraft(w=>({...w,openings:w.openings.filter(p=>p.id!==o.id)}))}>Remove opening</button></div>)}
+      <button onClick={()=>setWallDraft(w=>({...w,openings:[...w.openings,{id:crypto.randomUUID(),kind:'Door',offset:.3,width:.9,height:2,sill:0}]}))}>Add opening</button>
+      <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
+      <button onClick={()=>setWallDraft({...newWall(),level:archLevel})}>New wall</button>
+      {walls.filter(w=>w.level===archLevel).map(w=><div key={w.id}>{wallLength(w).toFixed(2)} m wall · {w.openings.length} openings <button onClick={()=>setWallDraft(w)}>Edit</button><button disabled={!archReady} onClick={()=>{if(confirm('Remove wall?'))void persistWalls(walls.filter(p=>p.id!==w.id))}}>Remove</button></div>)}
+      <svg viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>setWallDraft(w)}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
+      <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(walls,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='architecture.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export architecture JSON</button>
+      <small role="status">{archStatus}</small>
       </details>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
