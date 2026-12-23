@@ -5,8 +5,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
-type Added = {id:string; name:string; size:[number,number,number]; position:[number,number,number]}
-type Correction = {offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
+type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
+type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
 type Survey = {correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
@@ -38,6 +38,8 @@ export default function Viewer({ blob, label }: Props) {
   const [added,setAdded]=useState<Added[]>([])
   const [addedReady,setAddedReady]=useState(false)
   const [addedStatus,setAddedStatus]=useState('')
+  const [editingId,setEditingId]=useState<string|null>(null)
+  const [newRotation,setNewRotation]=useState(0)
   const [newName,setNewName]=useState('Wall')
   const [newSize,setNewSize]=useState<[number,number,number]>([2.4,2.4,.1])
   const [newPosition,setNewPosition]=useState<[number,number,number]>([0,1.2,0])
@@ -135,7 +137,7 @@ export default function Viewer({ blob, label }: Props) {
       const root = gltf.scene
       modelRef.current = root
       let count = 0
-      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0'); o.userData.originalPosition=o.position.clone();o.userData.originalScale=o.scale.clone() } })
+      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0'); o.userData.originalPosition=o.position.clone();o.userData.originalScale=o.scale.clone();o.userData.originalQuaternion=o.quaternion.clone() } })
       setObjects(count)
       scene.add(root)
       root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
@@ -175,9 +177,11 @@ export default function Viewer({ blob, label }: Props) {
         const scale = obj.userData.originalScale as THREE.Vector3
         obj.position.copy(base)
         obj.scale.copy(scale)
+        if(obj.userData.originalQuaternion)obj.quaternion.copy(obj.userData.originalQuaternion)
         if(correction){
           obj.position.add(new THREE.Vector3(...correction.offset))
           obj.scale.multiply(new THREE.Vector3(...correction.scale))
+          obj.rotateY(THREE.MathUtils.degToRad(correction.rotation||0))
         }
         obj.visible=!correction?.hidden && (!isCeiling||showCeilings) && (!isFurniture||showFurniture)
       }else if (isCeiling) obj.visible = showCeilings
@@ -280,7 +284,7 @@ export default function Viewer({ blob, label }: Props) {
   }
   useEffect(()=>{
     let live=true
-    setAdded([]);setAddedReady(false)
+    setAdded([]);setAddedReady(false);setEditingId(null)
     void (async()=>{
       try{
         const path=await surveyPath('added-geometry')
@@ -307,6 +311,7 @@ export default function Viewer({ blob, label }: Props) {
       const mesh=new THREE.Mesh(new THREE.BoxGeometry(...item.size),new THREE.MeshStandardMaterial({color:0x9db6c4,transparent:true,opacity:.8}))
       mesh.name=item.name
       mesh.position.set(...item.position)
+      mesh.rotation.y=THREE.MathUtils.degToRad(item.rotation||0)
       mesh.userData.surveyId=item.id
       group.add(mesh)
     }
@@ -374,6 +379,7 @@ export default function Viewer({ blob, label }: Props) {
       <details><summary>Existing geometry correction (advanced)</summary>
       <small>Local model axes; offsets in model units (normally meters), scale is a multiplier. Preview only until saved. Not a construction plan.</small>
       {(['offset','scale'] as const).map(field=><div key={field} style={{display:'grid',gap:6}}><strong>{field==='offset'?'Position offset':'Dimension scale'}</strong>{(['X','Y','Z'] as const).map((axis,i)=><label key={axis}>{axis}<input type="number" step={field==='offset'?0.01:0.05} min={field==='offset'?-20:0.01} max={field==='offset'?20:10} value={(survey.correction||defaultCorrection())[field][i]} onChange={e=>{const v=e.target.valueAsNumber;if(!Number.isFinite(v)||v<(field==='offset'?-20:.01)||v>(field==='offset'?20:10))return;const c=survey.correction||defaultCorrection();const values=[...c[field]] as [number,number,number];values[i]=v;setSurvey({...survey,correction:{...c,[field]:values},verified:false})}}/></label>)}</div>)}
+      <label>Local Y rotation (degrees)<input type="range" min="-180" max="180" step="1" value={survey.correction?.rotation||0} onChange={e=>setSurvey({...survey,correction:{...(survey.correction||defaultCorrection()),rotation:e.target.valueAsNumber},verified:false})}/>{survey.correction?.rotation||0}°</label>
       <label><input type="checkbox" checked={survey.correction?.hidden||false} onChange={e=>setSurvey({...survey,correction:{...(survey.correction||defaultCorrection()),hidden:e.target.checked},verified:false})}/> Hide incorrect captured component</label>
       <button type="button" onClick={()=>setSurvey({...survey,correction:defaultCorrection(),verified:false})}>Reset correction</button></details>
       <label>Notes <textarea value={survey.notes} onChange={e=>setSurvey({...survey,notes:e.target.value})}/></label>
@@ -410,9 +416,12 @@ export default function Viewer({ blob, label }: Props) {
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
       <label>Component type<select value={newName} onChange={e=>setNewName(e.target.value)}>{['Wall','Door','Window','Floor','Cabinet','Fixture','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
       {(['X','Y','Z'] as const).map((axis,i)=><div key={axis}><label>{axis} dimension<input type="number" min=".01" max="50" step=".01" value={newSize[i]} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n>=.01&&n<=50)setNewSize(old=>old.map((v,j)=>j===i?n:v) as [number,number,number])}}/></label><label>{axis} center position<input type="number" step=".01" value={newPosition[i]} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setNewPosition(old=>old.map((v,j)=>j===i?n:v) as [number,number,number])}}/></label></div>)}
-      <button disabled={!addedReady} onClick={()=>void persistAdded([...added,{id:'manual-'+crypto.randomUUID(),name:newName,size:newSize,position:newPosition}])}>Add and save component</button>
+      <label>Y rotation (degrees)<input type="range" min="-180" max="180" step="1" value={newRotation} onChange={e=>setNewRotation(e.target.valueAsNumber)}/>{newRotation}°</label>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:8}}>{(['X','Y','Z'] as const).flatMap((axis,i)=>[-1,1].map(dir=><button type="button" key={axis+dir} onClick={()=>setNewPosition(old=>old.map((v,j)=>j===i?Math.round((v+dir*.05)*100)/100:v) as [number,number,number])}>{axis} {dir>0?'+':'−'} 0.05</button>))}</div>
+      <button disabled={!addedReady} onClick={()=>{const item={id:editingId||'manual-'+crypto.randomUUID(),name:newName,size:newSize,position:newPosition,rotation:newRotation};void persistAdded(editingId?added.map(x=>x.id===editingId?item:x):[...added,item])}}>{editingId?'Save component changes':'Add and save component'}</button>
+      {editingId&&<button onClick={()=>{setEditingId(null);setNewName('Wall');setNewSize([2.4,2.4,.1]);setNewPosition([0,1.2,0]);setNewRotation(0)}}>Exit editing / new component</button>}
       <small role="status">{addedStatus}</small>
-      {added.map(item=><div key={item.id} style={{padding:'8px 0'}}>{item.name} · {item.size.join(' × ')}<button disabled={!addedReady} onClick={()=>{if(window.confirm('Remove this manual component?'))void persistAdded(added.filter(x=>x.id!==item.id))}}>Remove</button></div>)}
+      {added.map(item=><div key={item.id} style={{padding:'8px 0'}}>{item.name} · {item.size.join(' × ')}<button disabled={!addedReady} onClick={()=>{setEditingId(item.id);setNewName(item.name);setNewSize([...item.size]);setNewPosition([...item.position]);setNewRotation(item.rotation||0)}}>Edit</button><button disabled={!addedReady} onClick={()=>{if(window.confirm('Remove this manual component?'))void persistAdded(added.filter(x=>x.id!==item.id))}}>Remove</button></div>)}
       </details>
     </section>
     {error && <p className="view-error">{error}</p>}
