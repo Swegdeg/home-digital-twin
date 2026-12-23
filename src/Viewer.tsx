@@ -28,6 +28,18 @@ export default function Viewer({ blob, label }: Props) {
   const [records,setRecords] = useState<Record<string,Survey>>({})
   const [dashboardStatus,setDashboardStatus] = useState('Loading survey progress…')
   const [dashboardOpen,setDashboardOpen] = useState(true)
+  const [roomFilter,setRoomFilter]=useState('All rooms')
+  const [componentSearch,setComponentSearch]=useState('')
+  const [unverifiedOnly,setUnverifiedOnly]=useState(false)
+  const selectById=(id:string)=>{
+    let found:THREE.Mesh|undefined
+    modelRef.current?.traverse(o=>{if(o instanceof THREE.Mesh&&o.userData.surveyId===id)found=o})
+    if(!found)return
+    const mesh:THREE.Mesh=found
+    selectedRef.current=mesh
+    const size=new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
+    setSelected({id,name:mesh.name||mesh.parent?.name||'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
+  }
   const [survey,setSurvey] = useState<Survey>(blank)
   const [surveyStatus,setSurveyStatus] = useState('')
   const [surveyReady,setSurveyReady] = useState(false)
@@ -129,7 +141,7 @@ export default function Viewer({ blob, label }: Props) {
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
-    const render = () => { raf = requestAnimationFrame(render); controls.update(); if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current); renderer.render(scene, camera) }
+    const render = () => { raf = requestAnimationFrame(render); controls.update(); outline.visible=!!selectedRef.current && selectedRef.current.visible;if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current); renderer.render(scene, camera) }
     render()
     const url = URL.createObjectURL(blob)
     new GLTFLoader().load(url, gltf => {
@@ -425,6 +437,13 @@ export default function Viewer({ blob, label }: Props) {
     <div className="survey-form" style={{padding:12,display:'grid',gap:12,borderTop:'1px solid #304657'}}>
       <button type="button" onClick={()=>setDashboardOpen(v=>!v)} aria-expanded={dashboardOpen}>First-floor survey progress {dashboardOpen?'▴':'▾'}</button>
       {dashboardOpen && <>
+        <div className="survey-form" style={{display:'grid',gap:8}}>
+          <label>Browse room<select value={roomFilter} onChange={e=>setRoomFilter(e.target.value)}>{['All rooms',...rooms,'Shared boundary','Unassigned'].map(r=><option key={r}>{r}</option>)}</select></label>
+          <label>Find documented component<input value={componentSearch} onChange={e=>setComponentSearch(e.target.value)} placeholder="ID, category, material or notes"/></label>
+          <label><input type="checkbox" checked={unverifiedOnly} onChange={e=>setUnverifiedOnly(e.target.checked)}/> Unverified only</label>
+          {roomFilter!=='All rooms'&&rooms.includes(roomFilter)&&<button onClick={()=>{setReviewRoom(roomFilter)}}>Choose this room for verification checklist</button>}
+          {Object.entries(records).filter(([id,r])=>(roomFilter==='All rooms'||(r.room||'Unassigned')===roomFilter)&&(!unverifiedOnly||!r.verified)&&[id,r.category,r.material,r.notes,r.product].join(' ').toLowerCase().includes(componentSearch.toLowerCase())).map(([id,r])=><button key={id} onClick={()=>selectById(id)} style={{textAlign:'left'}}>{id} · {r.category||'Unclassified'} · {r.room||'Unassigned'} · {r.verified?'Verified':'Unverified'}</button>)}
+        </div>
         {dashboardStatus?<small role="status">{dashboardStatus}</small>:<>
           <strong>{Object.keys(records).length} / {objects} components documented</strong>
           <progress style={{width:'100%'}} max={Math.max(objects,1)} value={Math.min(Object.keys(records).length,objects)}/>
