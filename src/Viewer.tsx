@@ -10,10 +10,11 @@ export default function Viewer({ blob, label }: Props) {
   const controlsRef = useRef<OrbitControls | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
   const modelRef = useRef<THREE.Object3D | null>(null)
-  const [showCeilings, setShowCeilings] = useState(true)
+  const [showCeilings, setShowCeilings] = useState(false)
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
   const [objects, setObjects] = useState(0)
+  const fitRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     const host = container.current
     if (!host) return
@@ -39,8 +40,30 @@ export default function Viewer({ blob, label }: Props) {
     const grid = new THREE.GridHelper(100, 100, '#2f4255', '#253443')
     grid.position.y = -.015
     scene.add(grid)
+    const fit = () => {
+      const root = modelRef.current
+      if (!root) return
+      const bounds = new THREE.Box3().setFromObject(root)
+      const sphere = bounds.getBoundingSphere(new THREE.Sphere())
+      if (!Number.isFinite(sphere.radius) || sphere.radius <= 0) return
+      const vertical = THREE.MathUtils.degToRad(camera.fov / 2)
+      const horizontal = Math.atan(Math.tan(vertical) * camera.aspect)
+      const distance = sphere.radius / Math.sin(Math.min(vertical, horizontal)) * 1.12
+      controls.target.copy(sphere.center)
+      camera.position.copy(sphere.center).add(new THREE.Vector3(.28, 1, .38).normalize().multiplyScalar(distance))
+      camera.near = Math.max(.001, distance / 1000)
+      camera.far = distance * 30
+      controls.maxDistance = distance * 8
+      controls.minDistance = sphere.radius * .03
+      grid.position.set(sphere.center.x, bounds.min.y - .015, sphere.center.z)
+      grid.scale.setScalar(Math.max(sphere.radius * 4 / 100, .01))
+      camera.updateProjectionMatrix()
+      controls.update()
+      controls.saveState()
+    }
+    fitRef.current = fit
     let raf = 0
-    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false) }
+    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; fit() }
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
@@ -55,20 +78,12 @@ export default function Viewer({ blob, label }: Props) {
       root.traverse(o => { if (o instanceof THREE.Mesh) count++ })
       setObjects(count)
       scene.add(root)
-      const bounds = new THREE.Box3().setFromObject(root)
-      const sphere = bounds.getBoundingSphere(new THREE.Sphere())
-      if (Number.isFinite(sphere.radius) && sphere.radius > 0) {
-        const distance = sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.3
-        controls.target.copy(sphere.center)
-        camera.position.copy(sphere.center).add(new THREE.Vector3(distance * .65, distance * .5, distance * .65))
-        camera.near = Math.max(.01, distance / 1000)
-        camera.far = distance * 20
-        camera.updateProjectionMatrix()
-        controls.update()
-      }
+      root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
+      fit()
     }, undefined, e => { if (!disposed) setError('Could not open this model. Upload a GLB file exported from Polycam.'); console.error(e) })
     return () => {
       disposed = true
+      fitRef.current = null
       URL.revokeObjectURL(url)
       cancelAnimationFrame(raf)
       observer.disconnect()
@@ -94,7 +109,7 @@ export default function Viewer({ blob, label }: Props) {
       else if (isFurniture) obj.visible = showFurniture
     })
   }, [showCeilings, showFurniture, objects])
-  const reset = () => { const obj = modelRef.current, ctl = controlsRef.current, cam = cameraRef.current; if (!obj || !ctl || !cam) return; const s = new THREE.Box3().setFromObject(obj).getBoundingSphere(new THREE.Sphere()); const dist = s.radius / Math.sin(THREE.MathUtils.degToRad(cam.fov / 2)) * 1.3; ctl.target.copy(s.center); cam.position.copy(s.center).add(new THREE.Vector3(dist*.65, dist*.5, dist*.65)); ctl.update() }
+  const reset = () => fitRef.current?.()
   return <section className="viewer-wrap" aria-label="3D model viewer">
     <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
     <div className="canvas" ref={container} role="img" aria-label="Interactive 3D model. Drag to orbit, pinch to zoom and use two fingers to pan."/>
