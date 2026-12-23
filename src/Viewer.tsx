@@ -4,6 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
+import { supabase, BUCKET } from './supabase'
+type Survey = {room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
 export default function Viewer({ blob, label }: Props) {
   const container = useRef<HTMLDivElement>(null)
@@ -14,7 +17,10 @@ export default function Viewer({ blob, label }: Props) {
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
   const [objects, setObjects] = useState(0)
-  const [selected, setSelected] = useState<{name:string; dimensions:string} | null>(null)
+  const [selected, setSelected] = useState<{id:string; name:string; dimensions:string} | null>(null)
+  const [survey,setSurvey] = useState<Survey>(blank)
+  const [surveyStatus,setSurveyStatus] = useState('')
+  const [surveyReady,setSurveyReady] = useState(false)
   const [color, setColor] = useState('#b5b5b5')
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
@@ -83,7 +89,7 @@ export default function Viewer({ blob, label }: Props) {
       selectedRef.current = mesh ?? null
       if (!mesh) {setSelected(null); return}
       const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
-      setSelected({name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
+      setSelected({id:mesh.userData.surveyId as string,name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
       const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
       if ('color' in mat && mat.color instanceof THREE.Color) setColor('#'+mat.color.getHexString())
     }
@@ -104,7 +110,7 @@ export default function Viewer({ blob, label }: Props) {
       const root = gltf.scene
       modelRef.current = root
       let count = 0
-      root.traverse(o => { if (o instanceof THREE.Mesh) count++ })
+      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0') } })
       setObjects(count)
       scene.add(root)
       root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
@@ -141,6 +147,50 @@ export default function Viewer({ blob, label }: Props) {
       else if (isFurniture) obj.visible = showFurniture
     })
   }, [showCeilings, showFurniture, objects])
+  const surveyPath = async (id:string) => {
+    const {data,error} = await supabase.auth.getUser()
+    if(error || !data.user) throw new Error('Sign in again')
+    const hash = await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
+    const fingerprint = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+    return data.user.id+'/surveys/'+fingerprint+'/'+id+'.json'
+  }
+  useEffect(()=>{
+    let active=true
+    setSurvey(blank());setSurveyReady(false);setSurveyStatus('')
+    if(selected) {
+      const id=selected.id
+      void (async()=>{
+        try {
+          const path=await surveyPath(id)
+          const folder=path.slice(0,path.lastIndexOf('/'))
+          const filename=id+'.json'
+          const {data,error}=await supabase.storage.from(BUCKET).list(folder,{search:filename})
+          if(error)throw error
+          if(data?.some(x=>x.name===filename)){
+            const result=await supabase.storage.from(BUCKET).download(path)
+            if(result.error)throw result.error
+            const record=JSON.parse(await result.data.text())
+            if(active)setSurvey({...blank(),...record})
+          }
+          if(active)setSurveyReady(true)
+        }catch(e){if(active)setSurveyStatus('Could not load survey: '+(e instanceof Error?e.message:String(e)))}
+      })()
+    }
+    return ()=>{active=false}
+  },[selected,blob])
+  const saveSurvey=async()=>{
+    if(!selected||!surveyReady)return
+    if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
+    setSurveyStatus('Saving…')
+    try{
+      const path=await surveyPath(selected.id)
+      const bucket=supabase.storage.from(BUCKET)
+      const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})
+      const result=await bucket.upload(path,payload,{upsert:true,contentType:'application/json'})
+      if(result.error)throw result.error
+      setSurveyStatus('Saved privately')
+    }catch(e){setSurveyStatus('Save failed: '+(e instanceof Error?e.message:String(e)))}
+  }
   const reset = () => fitRef.current?.()
   const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);reset()}
   const paint = (value:string) => {
@@ -162,6 +212,16 @@ export default function Viewer({ blob, label }: Props) {
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
       {selected && <><small>{selected.dimensions}</small><label style={{display:'flex',alignItems:'center',gap:12}}>Preview color <input type="color" value={color} onChange={e=>paint(e.target.value)}/></label><small>Temporary preview only. Original scan is unchanged.</small></>}
     </div>
+    {selected && <div style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
+      <strong>Room survey · {selected.id}</strong>
+      <label>Room <select value={survey.room} onChange={e=>setSurvey({...survey,room:e.target.value,verified:false})}><option value="">Unassigned</option>{['Entryway','Back dining room','Kitchen','Kitchen pantry closet','Living room','Closet','Half bathroom','Garage','Hallway / stairs','Shared boundary'].map(r=><option key={r}>{r}</option>)}</select></label>
+      <label>Category <select value={survey.category} onChange={e=>setSurvey({...survey,category:e.target.value,verified:false})}><option value="">Unclassified</option>{['Wall','Door','Window','Floor','Ceiling','Cabinet','Appliance','Furniture','Fixture','Joint','Other'].map(r=><option key={r}>{r}</option>)}</select></label>
+      <label>Physical measurements (include units)<input value={survey.measurements} onChange={e=>setSurvey({...survey,measurements:e.target.value,verified:false})} placeholder="e.g. 96 in high, 120 in long"/></label>
+      <label>Condition <select value={survey.condition} onChange={e=>setSurvey({...survey,condition:e.target.value})}>{['Unknown','Good','Fair','Needs repair','Damaged'].map(r=><option key={r}>{r}</option>)}</select></label>
+      <label>Notes <textarea value={survey.notes} onChange={e=>setSurvey({...survey,notes:e.target.value})}/></label>
+      <label><input type="checkbox" checked={survey.verified} onChange={e=>setSurvey({...survey,verified:e.target.checked})}/> Physically verified</label>
+      <button disabled={!surveyReady||surveyStatus==='Saving…'} onClick={()=>void saveSurvey()}>Save survey</button><small role="status">{surveyStatus}</small>
+    </div>}
     {error && <p className="view-error">{error}</p>}
     <div className="viewer-bottom"><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
