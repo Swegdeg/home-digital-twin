@@ -22,6 +22,9 @@ export default function Viewer({ blob, label }: Props) {
   const [error, setError] = useState('')
   const [objects, setObjects] = useState(0)
   const [selected, setSelected] = useState<{id:string; name:string; dimensions:string} | null>(null)
+  const [records,setRecords] = useState<Record<string,Survey>>({})
+  const [dashboardStatus,setDashboardStatus] = useState('Loading survey progress…')
+  const [dashboardOpen,setDashboardOpen] = useState(true)
   const [survey,setSurvey] = useState<Survey>(blank)
   const [surveyStatus,setSurveyStatus] = useState('')
   const [surveyReady,setSurveyReady] = useState(false)
@@ -187,6 +190,35 @@ export default function Viewer({ blob, label }: Props) {
     }
     return ()=>{active=false}
   },[selected,blob])
+  useEffect(()=>{
+    let live=true
+    setRecords({});setDashboardStatus('Loading survey progress…')
+    void (async()=>{
+      try{
+        const path=await surveyPath('index')
+        const folder=path.slice(0,path.lastIndexOf('/'))
+        const bucket=supabase.storage.from(BUCKET)
+        const files=[]
+        for(let offset=0;;offset+=100){
+          const result=await bucket.list(folder,{limit:100,offset,sortBy:{column:'name',order:'asc'}})
+          if(result.error)throw result.error
+          files.push(...result.data.filter(x=>/^F1-M-\d+\.json$/.test(x.name)))
+          if(result.data.length<100)break
+        }
+        const entries: [string,Survey][]=[]
+        for(let i=0;i<files.length;i+=8){
+          const batch=await Promise.all(files.slice(i,i+8).map(async file=>{
+            const result=await bucket.download(folder+'/'+file.name)
+            if(result.error)throw result.error
+            return [file.name.slice(0,-5),JSON.parse(await result.data.text())] as [string,Survey]
+          }))
+          entries.push(...batch)
+        }
+        if(live){setRecords(Object.fromEntries(entries));setDashboardStatus('')}
+      }catch(e){if(live)setDashboardStatus('Progress unavailable: '+(e instanceof Error?e.message:String(e)))}
+    })()
+    return ()=>{live=false}
+  },[blob])
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
@@ -197,6 +229,7 @@ export default function Viewer({ blob, label }: Props) {
       const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})
       const result=await bucket.upload(path,payload,{upsert:true,contentType:'application/json'})
       if(result.error)throw result.error
+      setRecords(previous=>({...previous,[selected.id]:{...survey}}))
       setSurveyStatus('Saved privately')
     }catch(e){setSurveyStatus('Save failed: '+(e instanceof Error?e.message:String(e)))}
   }
@@ -231,6 +264,24 @@ export default function Viewer({ blob, label }: Props) {
       <label><input type="checkbox" checked={survey.verified} onChange={e=>setSurvey({...survey,verified:e.target.checked})}/> Physically verified</label>
       <button disabled={!surveyReady||surveyStatus==='Saving…'} onClick={()=>void saveSurvey()}>Save survey</button><small role="status">{surveyStatus}</small>
     </div>}
+    <div className="survey-form" style={{padding:12,display:'grid',gap:12,borderTop:'1px solid #304657'}}>
+      <button type="button" onClick={()=>setDashboardOpen(v=>!v)} aria-expanded={dashboardOpen}>First-floor survey progress {dashboardOpen?'▴':'▾'}</button>
+      {dashboardOpen && <>
+        {dashboardStatus?<small role="status">{dashboardStatus}</small>:<>
+          <strong>{Object.keys(records).length} / {objects} components documented</strong>
+          <progress style={{width:'100%'}} max={Math.max(objects,1)} value={Math.min(Object.keys(records).length,objects)}/>
+          <small>{Object.values(records).filter(r=>r.verified).length} physically verified · {Object.values(records).filter(r=>!r.room).length} saved without room · {Math.max(0,objects-Object.keys(records).length)} not surveyed</small>
+          {['Entryway','Back dining room','Kitchen','Kitchen pantry closet','Living room','Closet','Half bathroom','Garage','Hallway / stairs','Shared boundary'].map(room=>{
+            const items=Object.entries(records).filter(([,r])=>r.room===room)
+            return <details key={room} style={{padding:'10px 0',borderTop:'1px solid #304657'}}>
+              <summary style={{cursor:'pointer'}}>{room} — {items.length} documented, {items.filter(([,r])=>r.verified).length} verified</summary>
+              {items.length===0?<small>No saved components assigned yet.</small>:items.map(([id,r])=><div key={id} style={{padding:'6px 0'}}><small>{id} · {r.category||'Unclassified'} · {r.verified?'Verified':'Not verified'}{r.measurements?' · '+r.measurements:''}</small></div>)}
+            </details>
+          })}
+          <small>Room totals reflect saved assignments only. Missing geometry and unsurveyed components are not counted in room totals.</small>
+        </>}
+      </>}
+    </div>
     {error && <p className="view-error">{error}</p>}
     <div className="viewer-bottom"><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
