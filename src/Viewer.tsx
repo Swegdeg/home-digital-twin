@@ -28,6 +28,9 @@ export default function Viewer({ blob, label }: Props) {
   const [survey,setSurvey] = useState<Survey>(blank)
   const [surveyStatus,setSurveyStatus] = useState('')
   const [surveyReady,setSurveyReady] = useState(false)
+  const [photos,setPhotos]=useState<{name:string;url:string}[]>([])
+  const [photoStatus,setPhotoStatus]=useState('')
+  const [photoReload,setPhotoReload]=useState(0)
   const [color, setColor] = useState('#b5b5b5')
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
@@ -219,6 +222,40 @@ export default function Viewer({ blob, label }: Props) {
     })()
     return ()=>{live=false}
   },[blob])
+  useEffect(()=>{
+    let live=true
+    const urls:string[]=[]
+    setPhotos([]);setPhotoStatus('')
+    if(selected)void (async()=>{
+      try{
+        const folder=(await surveyPath(selected.id)).replace(/\.json$/,'')+'/photos'
+        const bucket=supabase.storage.from(BUCKET)
+        const result=await bucket.list(folder,{limit:100})
+        if(result.error)throw result.error
+        const next=[]
+        for(const file of result.data){
+          const d=await bucket.download(folder+'/'+file.name)
+          if(d.error)throw d.error
+          if(!live)return
+          const url=URL.createObjectURL(d.data);urls.push(url);next.push({name:file.name,url})
+        }
+        if(live)setPhotos(next)
+      }catch(e){if(live)setPhotoStatus('Photos unavailable: '+String(e instanceof Error?e.message:e))}
+    })()
+    return ()=>{live=false;urls.forEach(url=>URL.revokeObjectURL(url))}
+  },[selected,blob,photoReload])
+  const uploadPhoto=async(file:File)=>{
+    if(!selected)return
+    if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024){setPhotoStatus('Choose a JPEG, PNG or WebP under 15 MB.');return}
+    setPhotoStatus('Uploading…')
+    try{
+      const folder=(await surveyPath(selected.id)).replace(/\.json$/,'')+'/photos'
+      const ext=file.type==='image/jpeg'?'jpg':file.type==='image/png'?'png':'webp'
+      const result=await supabase.storage.from(BUCKET).upload(folder+'/'+crypto.randomUUID()+'.'+ext,file,{contentType:file.type,upsert:false})
+      if(result.error)throw result.error
+      setPhotoReload(n=>n+1)
+    }catch(e){setPhotoStatus('Upload failed: '+String(e instanceof Error?e.message:e))}
+  }
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
@@ -282,6 +319,13 @@ export default function Viewer({ blob, label }: Props) {
         </>}
       </>}
     </div>
+    {selected && <section className="survey-form" style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
+      <strong>Component photographs · {selected.id}</strong>
+      <small>Private reference photos. JPEG, PNG or WebP, up to 15 MB each.</small>
+      <label>Add photograph<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photoStatus==='Uploading…'} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void uploadPhoto(file)}}/></label>
+      <small role="status">{photoStatus}</small>
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>{photos.map(p=><a key={p.name} href={p.url} target="_blank" rel="noopener noreferrer"><img src={p.url} alt="Private component reference" loading="lazy" style={{width:'100%',height:130,objectFit:'cover',borderRadius:8}}/></a>)}</div>
+    </section>}
     {error && <p className="view-error">{error}</p>}
     <div className="viewer-bottom"><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
