@@ -23,7 +23,8 @@ function proceduralProduct(p:ProductSpec){
   return g
 }
 type RoomRegion={id:string;name:string;level:string;points:[number,number][];height:number}
-type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>;alignment?:{x:number;y:number;z:number;angle:number}}
+type ScanOverlay={id:string;name:string;path:string;level:string;x:number;y:number;z:number;angle:number;opacity:number;visible:boolean}
+type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>;overlays?:ScanOverlay[];alignment?:{x:number;y:number;z:number;angle:number}}
 const emptySpatial=():SpatialData=>({rooms:[],elevations:{'First floor':0}})
 const polygonArea=(p:[number,number][])=>Math.abs(p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+v[0]*q[1]-q[0]*v[1]},0))/2
 const simplePolygon=(p:[number,number][])=>{
@@ -70,6 +71,8 @@ export default function Viewer({ blob, label }: Props) {
   const planRef=useRef<SVGSVGElement>(null)
   const [planDraw,setPlanDraw]=useState(false)
   const [planStart,setPlanStart]=useState<[number,number]|null>(null)
+  const [overlayStatus,setOverlayStatus]=useState('')
+  const [overlayDraft,setOverlayDraft]=useState<ScanOverlay|null>(null)
   const [alignmentDraft,setAlignmentDraft]=useState({x:0,y:0,z:0,angle:0})
   const [scanOpacity,setScanOpacity]=useState(100)
   const [endpointSnap,setEndpointSnap]=useState(true)
@@ -480,6 +483,18 @@ export default function Viewer({ blob, label }: Props) {
     branches.forEach(o=>{o.updateMatrix();o.matrix.premultiply(matrix);o.matrix.decompose(o.position,o.quaternion,o.scale)})
     return()=>{saved.forEach(({o,p,q,s})=>{o.position.copy(p);o.quaternion.copy(q);o.scale.copy(s)})}
   },[spatial.alignment,objects,originalView,blob])
+  const uploadOverlay=async(file:File)=>{
+    if(!spatialReady||!file.name.toLowerCase().endsWith('.glb'))return
+    setOverlayStatus('Uploading private scan…')
+    try{const id=crypto.randomUUID();const path=(await surveyPath('spatial-v1')).replace(/\.json$/,'')+'/overlays/'+id+'.glb';const r=await supabase.storage.from(BUCKET).upload(path,file,{contentType:'model/gltf-binary'});if(r.error)throw r.error;const overlay:ScanOverlay={id,name:file.name,path,level:archLevel,x:0,y:0,z:0,angle:0,opacity:.6,visible:true};await saveSpatial({...spatial,overlays:[...(spatial.overlays||[]),overlay]});setOverlayDraft(overlay);setOverlayStatus('Upload finished; check saved record status')}catch(e){setOverlayStatus(String(e))}
+  }
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects||originalView)return
+    let live=true;const group=new THREE.Group();root.add(group)
+    const dispose=(model:THREE.Object3D)=>model.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose()}})
+    for(const a of (spatial.overlays||[]).filter(a=>a.visible&&a.level===archLevel)){void(async()=>{try{const r=await supabase.storage.from(BUCKET).download(a.path);if(r.error)throw r.error;const gltf=await new GLTFLoader().parseAsync(await r.data.arrayBuffer(),'');if(!live){dispose(gltf.scene);return}const wrapper=new THREE.Group();wrapper.position.set(a.x,a.y,a.z);wrapper.rotation.y=a.angle*Math.PI/180;gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){delete o.userData.surveyId;for(const m of Array.isArray(o.material)?o.material:[o.material]){m.opacity=a.opacity;m.transparent=a.opacity<1;m.depthWrite=a.opacity===1;m.needsUpdate=true}}});wrapper.add(gltf.scene);group.add(wrapper)}catch(e){if(live)setOverlayStatus(a.name+': '+String(e))}})()}
+    return()=>{live=false;root.remove(group);dispose(group)}
+  },[spatial.overlays,archLevel,objects,originalView,blob])
   const downloadExport=(data:Blob,name:string)=>{const url=URL.createObjectURL(data);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
   const exportGeometry=async()=>{try{if(!modelRef.current)return;const result=await new GLTFExporter().parseAsync(modelRef.current,{binary:true,onlyVisible:true});if(result instanceof ArrayBuffer)downloadExport(new Blob([result],{type:'model/gltf-binary'}),'visible-model.glb')}catch(e){setArchStatus('Export failed: '+String(e))}}
   const persistWalls=async(next:ArchWall[])=>{
@@ -690,6 +705,12 @@ export default function Viewer({ blob, label }: Props) {
       </details>
       <details><summary>Point measurement</summary><button onClick={()=>{measureMode.current=!measureMode.current;setMeasuring(measureMode.current);setMeasurePoints([])}}>{measuring?'Stop measuring':'Measure two points'}</button><small>{measuring?'Tap two visible surfaces in the 3D view. ':''}{measurePoints.length} / 2 points</small>{measurePoints.length===2&&<small>Distance: {Math.hypot(...measurePoints[0].map((v,i)=>v-measurePoints[1][i])).toFixed(3)} m (assuming scan meters); vertical: {Math.abs(measurePoints[0][1]-measurePoints[1][1]).toFixed(3)} m; horizontal: {Math.hypot(measurePoints[0][0]-measurePoints[1][0],measurePoints[0][2]-measurePoints[1][2]).toFixed(3)} m. Not physically verified.</small>}</details>
       <details><summary>Scan alignment</summary><small>Translate and rotate the original scan branches relative to architectural geometry. Coordinates are in model meters; verify against physical reference points.</small>{(['x','y','z','angle'] as const).map(k=><label key={k}>{k==='angle'?'Yaw (degrees)':k+' offset (m)'}<input type="number" step={k==='angle'?1:.01} value={alignmentDraft[k]} onChange={e=>setAlignmentDraft(a=>({...a,[k]:Number(e.target.value)}))}/></label>)}<button disabled={!spatialReady} onClick={()=>{if(Object.values(alignmentDraft).every(Number.isFinite))void saveSpatial({...spatial,alignment:alignmentDraft})}}>Save scan alignment</button><button disabled={!spatialReady} onClick={()=>{const a={x:0,y:0,z:0,angle:0};setAlignmentDraft(a);void saveSpatial({...spatial,alignment:a})}}>Reset alignment</button></details>
+      <details><summary>Supplementary scan overlays</summary>
+      <small>Upload a self-contained GLB. Each overlay has independent alignment and is a visual reference, not an editable survey inventory.</small>
+      <input type="file" accept=".glb" disabled={!spatialReady} onChange={e=>{const f=e.target.files?.[0];if(f)void uploadOverlay(f);e.target.value=''}}/>
+      {(spatial.overlays||[]).map(a=><div key={a.id}><strong>{a.name}</strong><small> · {a.level} · {a.visible?'Visible':'Hidden'}</small><button onClick={()=>setOverlayDraft({...a})}>Edit alignment</button><button disabled={!spatialReady} onClick={()=>void saveSpatial({...spatial,overlays:(spatial.overlays||[]).map(p=>p.id===a.id?{...p,visible:!p.visible}:p)})}>Toggle visibility</button><button disabled={!spatialReady} onClick={()=>{if(confirm('Remove overlay reference? The private source file will be retained.')){void saveSpatial({...spatial,overlays:(spatial.overlays||[]).filter(p=>p.id!==a.id)});setOverlayDraft(null)}}}>Remove reference</button></div>)}
+      {overlayDraft&&<div><label>Name<input value={overlayDraft.name} onChange={e=>setOverlayDraft({...overlayDraft,name:e.target.value})}/></label><label>Level<select value={overlayDraft.level} onChange={e=>setOverlayDraft({...overlayDraft,level:e.target.value})}>{['Basement','First floor','Second floor','Attic','Exterior'].map(l=><option key={l}>{l}</option>)}</select></label>{(['x','y','z','angle','opacity'] as const).map(k=><label key={k}>{k}<input type="number" step=".01" value={overlayDraft[k]} onChange={e=>setOverlayDraft({...overlayDraft,[k]:Number(e.target.value)})}/></label>)}<button disabled={!spatialReady} onClick={()=>{if(![overlayDraft.x,overlayDraft.y,overlayDraft.z,overlayDraft.angle,overlayDraft.opacity].every(Number.isFinite)||overlayDraft.opacity<0||overlayDraft.opacity>1){setOverlayStatus('Invalid alignment or opacity (0–1)');return}void saveSpatial({...spatial,overlays:(spatial.overlays||[]).map(a=>a.id===overlayDraft.id?overlayDraft:a)});setOverlayDraft(null)}}>Save overlay settings</button></div>}
+      <small role="status">{overlayStatus}</small></details>
       <label>Scan opacity {scanOpacity}%<input type="range" min="0" max="100" value={scanOpacity} onChange={e=>setScanOpacity(Number(e.target.value))}/></label>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
