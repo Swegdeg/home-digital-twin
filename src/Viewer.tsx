@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
+type Added = {id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
 type Survey = {correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
@@ -34,6 +35,12 @@ export default function Viewer({ blob, label }: Props) {
   const [photoStatus,setPhotoStatus]=useState('')
   const [photoReload,setPhotoReload]=useState(0)
   const [originalView,setOriginalView]=useState(false)
+  const [added,setAdded]=useState<Added[]>([])
+  const [addedReady,setAddedReady]=useState(false)
+  const [addedStatus,setAddedStatus]=useState('')
+  const [newName,setNewName]=useState('Wall')
+  const [newSize,setNewSize]=useState<[number,number,number]>([2.4,2.4,.1])
+  const [newPosition,setNewPosition]=useState<[number,number,number]>([0,1.2,0])
   const [color, setColor] = useState('#b5b5b5')
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
@@ -102,6 +109,7 @@ export default function Viewer({ blob, label }: Props) {
         return h.object instanceof THREE.Mesh
       })
       const mesh = hit?.object as THREE.Mesh | undefined
+      if(mesh?.userData.surveyId?.startsWith('manual-'))return
       selectedRef.current = mesh ?? null
       if (!mesh) {outline.visible=false;setSelected(null); return}
       outline.setFromObject(mesh);outline.visible=true
@@ -270,6 +278,51 @@ export default function Viewer({ blob, label }: Props) {
       setPhotoReload(n=>n+1)
     }catch(e){setPhotoStatus('Upload failed: '+String(e instanceof Error?e.message:e))}
   }
+  useEffect(()=>{
+    let live=true
+    setAdded([]);setAddedReady(false)
+    void (async()=>{
+      try{
+        const path=await surveyPath('added-geometry')
+        const bucket=supabase.storage.from(BUCKET)
+        const result=await bucket.list(path.slice(0,path.lastIndexOf('/')),{search:'added-geometry.json'})
+        if(result.error)throw result.error
+        if(result.data.some(x=>x.name==='added-geometry.json')){
+          const d=await bucket.download(path)
+          if(d.error)throw d.error
+          if(live)setAdded(JSON.parse(await d.data.text()))
+        }
+        if(live)setAddedReady(true)
+      }catch(e){if(live)setAddedStatus('Load failed: '+String(e))}
+    })()
+    return ()=>{live=false}
+  },[blob])
+  useEffect(()=>{
+    const root=modelRef.current
+    if(!root||!objects)return
+    const group=new THREE.Group()
+    group.name='Manual geometry'
+    root.add(group)
+    if(!originalView)for(const item of added){
+      const mesh=new THREE.Mesh(new THREE.BoxGeometry(...item.size),new THREE.MeshStandardMaterial({color:0x9db6c4,transparent:true,opacity:.8}))
+      mesh.name=item.name
+      mesh.position.set(...item.position)
+      mesh.userData.surveyId=item.id
+      group.add(mesh)
+    }
+    return ()=>{root.remove(group);group.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();(o.material as THREE.Material).dispose()}})}
+  },[added,objects,originalView,blob])
+  const persistAdded=async(next:Added[])=>{
+    if(!addedReady)return
+    setAddedReady(false);setAddedStatus('Saving…')
+    try{
+      const path=await surveyPath('added-geometry')
+      const result=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
+      if(result.error)throw result.error
+      setAdded(next);setAddedStatus('Saved privately')
+    }catch(e){setAddedStatus('Save failed: '+String(e))}
+    finally{setAddedReady(true)}
+  }
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
@@ -352,6 +405,16 @@ export default function Viewer({ blob, label }: Props) {
       <small role="status">{photoStatus}</small>
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>{photos.map(p=><a key={p.name} href={p.url} target="_blank" rel="noopener noreferrer"><img src={p.url} alt="Private component reference" loading="lazy" style={{width:'100%',height:130,objectFit:'cover',borderRadius:8}}/></a>)}</div>
     </section>}
+    <section className="survey-form" style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
+      <details><summary>Add missing geometry</summary>
+      <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
+      <label>Component type<select value={newName} onChange={e=>setNewName(e.target.value)}>{['Wall','Door','Window','Floor','Cabinet','Fixture','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
+      {(['X','Y','Z'] as const).map((axis,i)=><div key={axis}><label>{axis} dimension<input type="number" min=".01" max="50" step=".01" value={newSize[i]} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n>=.01&&n<=50)setNewSize(old=>old.map((v,j)=>j===i?n:v) as [number,number,number])}}/></label><label>{axis} center position<input type="number" step=".01" value={newPosition[i]} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setNewPosition(old=>old.map((v,j)=>j===i?n:v) as [number,number,number])}}/></label></div>)}
+      <button disabled={!addedReady} onClick={()=>void persistAdded([...added,{id:'manual-'+crypto.randomUUID(),name:newName,size:newSize,position:newPosition}])}>Add and save component</button>
+      <small role="status">{addedStatus}</small>
+      {added.map(item=><div key={item.id} style={{padding:'8px 0'}}>{item.name} · {item.size.join(' × ')}<button disabled={!addedReady} onClick={()=>{if(window.confirm('Remove this manual component?'))void persistAdded(added.filter(x=>x.id!==item.id))}}>Remove</button></div>)}
+      </details>
+    </section>
     {error && <p className="view-error">{error}</p>}
     <div className="viewer-bottom"><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
   </section>
