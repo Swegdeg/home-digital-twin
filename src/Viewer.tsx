@@ -6,6 +6,10 @@ import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
 type Survey = {room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+const classify = (name:string) => {
+  const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
+  return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
+}
 const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
 export default function Viewer({ blob, label }: Props) {
@@ -73,6 +77,9 @@ export default function Viewer({ blob, label }: Props) {
       controls.saveState()
     }
     fitRef.current = fit
+    const outline = new THREE.BoxHelper(new THREE.Object3D(),0x49d8ff)
+    outline.visible=false
+    scene.add(outline)
     let down = {x:0,y:0}
     const pointerDown = (e: PointerEvent) => { down = {x:e.clientX,y:e.clientY} }
     const pointerUp = (e: PointerEvent) => {
@@ -87,7 +94,8 @@ export default function Viewer({ blob, label }: Props) {
       })
       const mesh = hit?.object as THREE.Mesh | undefined
       selectedRef.current = mesh ?? null
-      if (!mesh) {setSelected(null); return}
+      if (!mesh) {outline.visible=false;setSelected(null); return}
+      outline.setFromObject(mesh);outline.visible=true
       const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
       setSelected({id:mesh.userData.surveyId as string,name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
       const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
@@ -126,6 +134,7 @@ export default function Viewer({ blob, label }: Props) {
       cancelAnimationFrame(raf)
       observer.disconnect()
       controls.dispose()
+      outline.geometry.dispose();outline.material.dispose()
       renderer.dispose()
       if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement)
       modelRef.current?.traverse(o => {
@@ -156,7 +165,7 @@ export default function Viewer({ blob, label }: Props) {
   }
   useEffect(()=>{
     let active=true
-    setSurvey(blank());setSurveyReady(false);setSurveyStatus('')
+    setSurvey({...blank(),category:classify(selected?.name ?? '')});setSurveyReady(false);setSurveyStatus('')
     if(selected) {
       const id=selected.id
       void (async()=>{
@@ -170,7 +179,7 @@ export default function Viewer({ blob, label }: Props) {
             const result=await supabase.storage.from(BUCKET).download(path)
             if(result.error)throw result.error
             const record=JSON.parse(await result.data.text())
-            if(active)setSurvey({...blank(),...record})
+            if(active)setSurvey({...blank(),category:classify(selected.name),...record})
           }
           if(active)setSurveyReady(true)
         }catch(e){if(active)setSurveyStatus('Could not load survey: '+(e instanceof Error?e.message:String(e)))}
@@ -212,8 +221,8 @@ export default function Viewer({ blob, label }: Props) {
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
       {selected && <><small>{selected.dimensions}</small><label style={{display:'flex',alignItems:'center',gap:12}}>Preview color <input type="color" value={color} onChange={e=>paint(e.target.value)}/></label><small>Temporary preview only. Original scan is unchanged.</small></>}
     </div>
-    {selected && <div style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
-      <strong>Room survey · {selected.id}</strong>
+    {selected && <div className="survey-form" style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
+      <strong>Room survey · {selected.id}</strong><small>Category suggested from scan name; confirm or correct it before saving.</small>
       <label>Room <select value={survey.room} onChange={e=>setSurvey({...survey,room:e.target.value,verified:false})}><option value="">Unassigned</option>{['Entryway','Back dining room','Kitchen','Kitchen pantry closet','Living room','Closet','Half bathroom','Garage','Hallway / stairs','Shared boundary'].map(r=><option key={r}>{r}</option>)}</select></label>
       <label>Category <select value={survey.category} onChange={e=>setSurvey({...survey,category:e.target.value,verified:false})}><option value="">Unclassified</option>{['Wall','Door','Window','Floor','Ceiling','Cabinet','Appliance','Furniture','Fixture','Joint','Other'].map(r=><option key={r}>{r}</option>)}</select></label>
       <label>Physical measurements (include units)<input value={survey.measurements} onChange={e=>setSurvey({...survey,measurements:e.target.value,verified:false})} placeholder="e.g. 96 in high, 120 in long"/></label>
