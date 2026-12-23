@@ -26,18 +26,22 @@ def links(soup):
         if urllib.parse.urlparse(u).netloc=="www.valspar.com" and re.search(r"/en/colors/browse-colors/[^/]+/[^/]+/[^/]+/?$",u):yield u
 def parse(url):
     soup=get(url);t=soup.get_text(" ",strip=True)
-    h=re.search(r"HEX\s*:?\s*#?([0-9a-fA-F]{6})\b",t,re.I)
-    rgb=re.search(r"RGB\s*:?\s*\(?\s*(\d{1,3})\s*[,/ ]+\s*(\d{1,3})\s*[,/ ]+\s*(\d{1,3})",t,re.I)
-    if not h or not rgb:raise ValueError("Missing HEX or RGB")
+    # Labels include explanatory tooltip text before the actual values.
+    block=re.search(r"\bLRV\b(.*?)\bRGB\b(.*?)\bHEX\b(.*?)(?:Add Chip|Remove Chip|COORDINATING COLORS|$)",t,re.S|re.I)
+    if not block:raise ValueError("Missing color information section")
+    h=re.search(r"#([0-9a-fA-F]{6})\b",block[3])
+    rgb=re.search(r"\b(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\b",block[2])
+    if not h or not rgb:raise ValueError("Missing HEX or RGB in labeled sections")
     values=tuple(map(int,rgb.groups()));hx=h[1].upper()
     if any(v>255 for v in values) or "%02X%02X%02X"%values!=hx:raise ValueError("RGB/HEX mismatch")
-    code=re.search(r"\b(\d{4}-\d{1,2}[A-Z]|[A-Z]{1,5}-\d{1,5}[A-Z]?)\b",t)
     heading=soup.find("h1")
-    if not code or not heading:raise ValueError("Missing code or heading")
-    name=heading.get_text(" ",strip=True).replace(code[1],"").strip(" -|")
-    if not name:raise ValueError("Missing name")
-    row=dict(brand="Valspar",name=name,code=code[1],hex="#"+hx,source=url)
-    lrv=re.search(r"LRV\s*:?\s*(\d+(?:\.\d+)?)",t,re.I)
+    if not heading:raise ValueError("Missing heading")
+    name=heading.get_text(" ",strip=True)
+    # Code appears immediately after the color heading, before color information.
+    code=re.search(r"\b(?:[A-Z]+\d+(?:-\d+[A-Z]?)?|\d{3,5}-\d{1,3}[A-Z]?|[A-Z]+-\d+[A-Z]?)\b",t[t.find(name)+len(name):].split("COLOR INFORMATION")[0],re.I)
+    if not code or not name:raise ValueError("Missing name or code")
+    row=dict(brand="Valspar",name=name,code=code[0].upper(),hex="#"+hx,source=url)
+    lrv=re.search(r"(\d+(?:\.\d+)?)\s*$",block[1])
     if lrv and 0<=float(lrv[1])<=100:row["lrv"]=float(lrv[1])
     return row
 rows={};failures=[];urls=set()
@@ -51,13 +55,15 @@ try:
             u=urllib.parse.urljoin(INDEX,a["href"])
             if urllib.parse.urlparse(u).netloc=="www.valspar.com" and urllib.parse.urlparse(u).path==urllib.parse.urlparse(INDEX).path and re.search(r"[?&](page|offset|start)=",u) and u not in pages:
                 pages.add(u);p=get(u);urls.update(links(p));queue.append(p)
+    print("Discovered",len(urls),"color links",flush=True)
     limit=int(os.getenv("CRAWL_LIMIT","10"))
     for u in sorted(urls)[:limit or None]:
         try:
             row=parse(u);old=rows.get(row["code"])
             if old and old["hex"]!=row["hex"]:raise ValueError("Conflicting code")
             rows[row["code"]]=row
-        except ValueError as e:failures.append({"url":u,"error":str(e)})
+        except ValueError as e:
+            failures.append({"url":u,"error":str(e)});print(u, str(e),flush=True)
         finally:
             (out/"valspar-paint-catalog.json").write_text(json.dumps(list(rows.values()),indent=2))
 finally:
