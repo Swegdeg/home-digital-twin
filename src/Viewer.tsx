@@ -21,6 +21,11 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
+type RoomRegion={id:string;name:string;level:string;points:[number,number][];height:number}
+type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>}
+const emptySpatial=():SpatialData=>({rooms:[],elevations:{'First floor':0}})
+const polygonArea=(p:[number,number][])=>Math.abs(p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+v[0]*q[1]-q[0]*v[1]},0))/2
+const perimeter=(p:[number,number][])=>p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+Math.hypot(v[0]-q[0],v[1]-q[1])},0)
 type Opening={id:string;kind:'Door'|'Window';offset:number;width:number;height:number;sill:number}
 type ArchWall={id:string;level:string;x:number;z:number;endX:number;endZ:number;height:number;thickness:number;openings:Opening[]}
 const newWall=():ArchWall=>({id:crypto.randomUUID(),level:'First floor',x:0,z:0,endX:3,endZ:0,height:2.44,thickness:.114,openings:[]})
@@ -44,6 +49,17 @@ export default function Viewer({ blob, label }: Props) {
   const [showCeilings, setShowCeilings] = useState(false)
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
+  const [spatial,setSpatial]=useState<SpatialData>(emptySpatial)
+  const [spatialReady,setSpatialReady]=useState(false)
+  const [spatialStatus,setSpatialStatus]=useState('')
+  const [regionName,setRegionName]=useState('')
+  const [regionPoints,setRegionPoints]=useState('0,0\n3,0\n3,4\n0,4')
+  const [regionHeight,setRegionHeight]=useState(2.44)
+  const [regionId,setRegionId]=useState('')
+  const [elevationDraft,setElevationDraft]=useState(0)
+  const [scanOpacity,setScanOpacity]=useState(100)
+  const [endpointSnap,setEndpointSnap]=useState(true)
+  const [angleSnap,setAngleSnap]=useState(false)
   const [walls,setWalls]=useState<ArchWall[]>([])
   const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
   const [archReady,setArchReady]=useState(false)
@@ -413,6 +429,32 @@ export default function Viewer({ blob, label }: Props) {
     void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text());if(!Array.isArray(data)||!data.every(wallValid))throw Error('Invalid architecture data')}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
+  useEffect(()=>{
+    let live=true;setSpatialReady(false);setSpatial(emptySpatial())
+    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text())}if(live){setSpatial(data);setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
+    return()=>{live=false}
+  },[blob])
+  const saveSpatial=async(next:SpatialData)=>{
+    if(!spatialReady)return
+    setSpatialReady(false)
+    try{const path=await surveyPath('spatial-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setSpatial(next);setSpatialStatus('Saved')}catch(e){setSpatialStatus(String(e))}finally{setSpatialReady(true)}
+  }
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects||originalView)return
+    const group=new THREE.Group();root.add(group)
+    const mat=new THREE.MeshStandardMaterial({color:0x9b8b74,side:THREE.DoubleSide})
+    for(const r of spatial.rooms.filter(r=>r.level===archLevel)){
+      const shape=new THREE.Shape();r.points.forEach(([x,z],i)=>i?shape.lineTo(x,-z):shape.moveTo(x,-z));shape.closePath()
+      for(const y of [0,...(showCeilings?[r.height]:[])]){const mesh=new THREE.Mesh(new THREE.ShapeGeometry(shape),mat);mesh.rotation.x=-Math.PI/2;mesh.position.y=(spatial.elevations[r.level]||0)+y;group.add(mesh)}
+    }
+    return()=>{root.remove(group);group.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});mat.dispose()}
+  },[spatial,archLevel,objects,originalView,showCeilings,blob])
+  useEffect(()=>{
+    const root=modelRef.current;if(!root||!objects)return
+    const originals=new Map<THREE.Material,{opacity:number;transparent:boolean;depthWrite:boolean}>()
+    root.traverse(o=>{if(o instanceof THREE.Mesh&&/^F1-M-/.test(o.userData.surveyId||'')){for(const m of Array.isArray(o.material)?o.material:[o.material]){if(!originals.has(m))originals.set(m,{opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite});m.opacity=originalView?1:scanOpacity/100;m.transparent=m.opacity<1;m.depthWrite=m.opacity===1;m.needsUpdate=true}}})
+    return()=>{originals.forEach((v,m)=>{Object.assign(m,v);m.needsUpdate=true})}
+  },[scanOpacity,objects,originalView,blob])
   const persistWalls=async(next:ArchWall[])=>{
     if(!archReady||!next.every(wallValid)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
     setArchReady(false)
@@ -427,12 +469,12 @@ export default function Viewer({ blob, label }: Props) {
       // Split at opening edges, producing solid rectangular cells without boolean operations.
       const xs=[...new Set([0,l,...w.openings.flatMap(o=>[o.offset,o.offset+o.width])])].sort((a,b)=>a-b)
       const ys=[...new Set([0,w.height,...w.openings.flatMap(o=>[o.sill,o.sill+o.height])])].sort((a,b)=>a-b)
-      const wall=new THREE.Group();wall.position.set(w.x,0,w.z);wall.rotation.y=-Math.atan2(w.endZ-w.z,w.endX-w.x)
+      const wall=new THREE.Group();wall.position.set(w.x,spatial.elevations[w.level]||0,w.z);wall.rotation.y=-Math.atan2(w.endZ-w.z,w.endX-w.x)
       for(let i=0;i<xs.length-1;i++)for(let j=0;j<ys.length-1;j++){const x=(xs[i]+xs[i+1])/2,y=(ys[j]+ys[j+1])/2;if(w.openings.some(o=>x>o.offset&&x<o.offset+o.width&&y>o.sill&&y<o.sill+o.height))continue;const m=new THREE.Mesh(new THREE.BoxGeometry(xs[i+1]-xs[i],ys[j+1]-ys[j],w.thickness),material);m.position.set(x,y,0);wall.add(m)}
       group.add(wall)
     }
     return()=>{root.remove(group);group.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});material.dispose()}
-  },[walls,archLevel,objects,originalView,blob])
+  },[walls,archLevel,objects,originalView,blob,spatial])
   const uploadProductAsset=async(file:File)=>{
     if(!selected||!surveyReady)return
     if(!file.name.toLowerCase().endsWith('.glb')||file.size>30*1024*1024){setProductStatus('Choose a self-contained GLB under 30 MB');return}
@@ -588,16 +630,32 @@ export default function Viewer({ blob, label }: Props) {
       <label>Level<select value={archLevel} onChange={e=>{setArchLevel(e.target.value);setWallDraft({...newWall(),level:e.target.value})}}>{['Basement','First floor','Second floor','Attic','Exterior'].map(l=><option key={l}>{l}</option>)}</select></label>
       <label><input type="checkbox" checked={archSnap} onChange={e=>setArchSnap(e.target.checked)}/> Snap coordinates to 5 cm grid on save</label>
       {(['x','z','endX','endZ','height','thickness'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={wallDraft[k]} onChange={e=>setWallDraft(w=>({...w,[k]:Number(e.target.value)}))}/></label>)}
+      <label><input type="checkbox" checked={endpointSnap} onChange={e=>setEndpointSnap(e.target.checked)}/> Snap endpoints within 10 cm</label>
+      <label><input type="checkbox" checked={angleSnap} onChange={e=>setAngleSnap(e.target.checked)}/> Snap angle to 15 degrees</label>
       <small>Wall length: {wallLength(wallDraft).toFixed(3)} m</small>
       {wallDraft.openings.map(o=><div key={o.id}><label>Opening<select value={o.kind} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,kind:e.target.value as Opening['kind']}:p)}))}><option>Door</option><option>Window</option></select></label>{(['offset','width','height','sill'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={o[k]} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,[k]:Number(e.target.value)}:p)}))}/></label>)}<button onClick={()=>setWallDraft(w=>({...w,openings:w.openings.filter(p=>p.id!==o.id)}))}>Remove opening</button></div>)}
       <button onClick={()=>setWallDraft(w=>({...w,openings:[...w.openings,{id:crypto.randomUUID(),kind:'Door',offset:.3,width:.9,height:2,sill:0}]}))}>Add opening</button>
-      <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
+      <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;if(angleSnap){const l=wallLength(w),a=Math.round(Math.atan2(w.endZ-w.z,w.endX-w.x)/(Math.PI/12))*Math.PI/12;w.endX=w.x+l*Math.cos(a);w.endZ=w.z+l*Math.sin(a)}if(endpointSnap){for(const p of walls.filter(p=>p.id!==w.id&&p.level===w.level))for(const [x,z] of [[p.x,p.z],[p.endX,p.endZ]]){if(Math.hypot(w.x-x,w.z-z)<.1){w.x=x;w.z=z}if(Math.hypot(w.endX-x,w.endZ-z)<.1){w.endX=x;w.endZ=z}}}void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
       <button onClick={()=>setWallDraft({...newWall(),level:archLevel})}>New wall</button>
       {walls.filter(w=>w.level===archLevel).map(w=><div key={w.id}>{wallLength(w).toFixed(2)} m wall · {w.openings.length} openings <button onClick={()=>setWallDraft(w)}>Edit</button><button disabled={!archReady} onClick={()=>{if(confirm('Remove wall?'))void persistWalls(walls.filter(p=>p.id!==w.id))}}>Remove</button></div>)}
       <svg viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>setWallDraft(w)}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
       <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(walls,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='architecture.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export architecture JSON</button>
       <small role="status">{archStatus}</small>
       </details>
+      <details><summary>Room boundaries and floor elevations</summary>
+      <small>Active level: {archLevel}. Coordinates in scan-local meters; enter simple non-crossing polygons in perimeter order.</small>
+      <label>Level elevation (m)<input type="number" step=".01" value={elevationDraft} onChange={e=>setElevationDraft(Number(e.target.value))}/></label>
+      <button disabled={!spatialReady} onClick={()=>{if(Number.isFinite(elevationDraft))void saveSpatial({...spatial,elevations:{...spatial.elevations,[archLevel]:elevationDraft}})}}>Save elevation</button>
+      <small>Saved elevation: {spatial.elevations[archLevel]??'Not set'}</small>
+      <label>Room name<input value={regionName} onChange={e=>setRegionName(e.target.value)}/></label>
+      <label>Boundary points (x,z; one pair per line)<textarea value={regionPoints} onChange={e=>setRegionPoints(e.target.value)}/></label>
+      <label>Ceiling height (m)<input type="number" step=".01" value={regionHeight} onChange={e=>setRegionHeight(Number(e.target.value))}/></label>
+      <button disabled={!spatialReady} onClick={()=>{const points=regionPoints.trim().split(/\n/).map(l=>l.split(',').map(Number)) as [number,number][];if(!regionName.trim()||points.length<3||points.some(p=>p.length!==2||p.some(n=>!Number.isFinite(n)))||polygonArea(points)<=.01||!Number.isFinite(regionHeight)||regionHeight<=0){setSpatialStatus('Invalid room boundary or height');return}const r={id:regionId||crypto.randomUUID(),name:regionName,level:archLevel,points,height:regionHeight};void saveSpatial({...spatial,rooms:[...spatial.rooms.filter(p=>p.id!==r.id),r]})}}>Save room</button>
+      <button onClick={()=>{setRegionId('');setRegionName('')}}>New room</button>
+      {spatial.rooms.filter(r=>r.level===archLevel).map(r=><div key={r.id}><strong>{r.name}</strong><small> {polygonArea(r.points).toFixed(2)} m² · {perimeter(r.points).toFixed(2)} m perimeter · {(polygonArea(r.points)*r.height).toFixed(2)} m³</small><button onClick={()=>{setRegionId(r.id);setRegionName(r.name);setRegionPoints(r.points.map(p=>p.join(',')).join('\n'));setRegionHeight(r.height)}}>Edit</button><button disabled={!spatialReady} onClick={()=>{if(confirm('Remove room?'))void saveSpatial({...spatial,rooms:spatial.rooms.filter(p=>p.id!==r.id)})}}>Remove</button></div>)}
+      <small role="status">{spatialStatus}</small>
+      </details>
+      <label>Scan opacity {scanOpacity}%<input type="range" min="0" max="100" value={scanOpacity} onChange={e=>setScanOpacity(Number(e.target.value))}/></label>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
       <label>Component type<select value={newName} onChange={e=>setNewName(e.target.value)}>{['Wall','Door','Window','Floor','Cabinet','Fixture','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
