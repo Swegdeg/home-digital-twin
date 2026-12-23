@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
-type Survey = {room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+type Survey = {material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
@@ -297,6 +297,12 @@ export default function Viewer({ blob, label }: Props) {
       <label>Category <select value={survey.category} onChange={e=>setSurvey({...survey,category:e.target.value,verified:false})}><option value="">Unclassified</option>{['Wall','Door','Window','Floor','Ceiling','Cabinet','Appliance','Furniture','Fixture','Joint','Other'].map(r=><option key={r}>{r}</option>)}</select></label>
       <label>Physical measurements (include units)<input value={survey.measurements} onChange={e=>setSurvey({...survey,measurements:e.target.value,verified:false})} placeholder="e.g. 96 in high, 120 in long"/></label>
       <label>Condition <select value={survey.condition} onChange={e=>setSurvey({...survey,condition:e.target.value})}>{['Unknown','Good','Fair','Needs repair','Damaged'].map(r=><option key={r}>{r}</option>)}</select></label>
+      <strong>Existing materials and finishes</strong>
+      <small>Record observed conditions, not proposed renovation colors.</small>
+      <label>Material <select value={survey.material||''} onChange={e=>setSurvey({...survey,material:e.target.value,verified:false})}><option value="">Unknown / not recorded</option>{['Drywall','Plaster','Wood','Engineered wood','Laminate','Vinyl','Carpet','Ceramic tile','Porcelain tile','Stone','Concrete','Brick','Metal','Glass','Plastic','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
+      <label>Finish / sheen<input value={survey.finish||''} onChange={e=>setSurvey({...survey,finish:e.target.value,verified:false})} placeholder="e.g. satin paint, sealed wood"/></label>
+      <label>Existing color / color code<input value={survey.existingColor||''} onChange={e=>setSurvey({...survey,existingColor:e.target.value,verified:false})} placeholder="Observed color or manufacturer code"/></label>
+      <label>Manufacturer / product<input value={survey.product||''} onChange={e=>setSurvey({...survey,product:e.target.value,verified:false})} placeholder="If known"/></label>
       <label>Notes <textarea value={survey.notes} onChange={e=>setSurvey({...survey,notes:e.target.value})}/></label>
       <label><input type="checkbox" checked={survey.verified} onChange={e=>setSurvey({...survey,verified:e.target.checked})}/> Physically verified</label>
       <button disabled={!surveyReady||surveyStatus==='Saving…'} onClick={()=>void saveSurvey()}>Save survey</button><small role="status">{surveyStatus}</small>
@@ -312,7 +318,7 @@ export default function Viewer({ blob, label }: Props) {
             const items=Object.entries(records).filter(([,r])=>r.room===room)
             return <details key={room} style={{padding:'10px 0',borderTop:'1px solid #304657'}}>
               <summary style={{cursor:'pointer'}}>{room} — {items.length} documented, {items.filter(([,r])=>r.verified).length} verified</summary>
-              {items.length===0?<small>No saved components assigned yet.</small>:items.map(([id,r])=><div key={id} style={{padding:'6px 0'}}><small>{id} · {r.category||'Unclassified'} · {r.verified?'Verified':'Not verified'}{r.measurements?' · '+r.measurements:''}</small></div>)}
+              {items.length===0?<small>No saved components assigned yet.</small>:items.map(([id,r])=><div key={id} style={{padding:'6px 0'}}><small>{id} · {r.category||'Unclassified'} · {r.verified?'Verified':'Not verified'}{r.measurements?' · '+r.measurements:''}{r.material?' · '+r.material:''}{r.finish?' · '+r.finish:''}{r.existingColor?' · '+r.existingColor:''}</small></div>)}
             </details>
           })}
           <small>Room totals reflect saved assignments only. Missing geometry and unsurveyed components are not counted in room totals.</small>
