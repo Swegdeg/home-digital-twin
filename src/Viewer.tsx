@@ -80,6 +80,8 @@ export default function Viewer({ blob, label }: Props) {
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
   const [walls,setWalls]=useState<ArchWall[]>([])
+  const wallEditorRef=useRef<HTMLDetailsElement>(null)
+  const surfaceEditorRef=useRef<HTMLDetailsElement>(null)
   const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
   const [wallSide,setWallSide]=useState<'a'|'b'>('a')
   const [surfaceQuery,setSurfaceQuery]=useState('')
@@ -196,9 +198,10 @@ export default function Viewer({ blob, label }: Props) {
       const hit = ray.intersectObject(modelRef.current,true).find(h => {
         let o: THREE.Object3D | null = h.object
         while(o) { if(!o.visible) return false; o=o.parent }
-        return h.object instanceof THREE.Mesh && !!h.object.userData.surveyId
+        return h.object instanceof THREE.Mesh && !!(h.object.userData.surveyId||h.object.userData.archWall)
       })
       const mesh = hit?.object as THREE.Mesh | undefined
+      if(mesh?.userData.archWall){const w=mesh.userData.archWall as ArchWall;const face=hit?.face?.materialIndex;setWallDraft(w);setArchLevel(w.level);if(face===4||face===5)setWallSide(face===4?'a':'b');selectedRef.current=null;setSelected(null);if(wallEditorRef.current)wallEditorRef.current.open=true;if(surfaceEditorRef.current)surfaceEditorRef.current.open=true;return}
       if(mesh?.userData.surveyId?.startsWith('manual-'))return
       selectedRef.current = mesh ?? null
       if (!mesh) {outline.visible=false;setSelected(null); return}
@@ -524,7 +527,7 @@ export default function Viewer({ blob, label }: Props) {
       const ys=[...new Set([0,w.height,...w.openings.flatMap(o=>[o.sill,o.sill+o.height])])].sort((a,b)=>a-b)
       const face=(p?:PaintAssignment)=>{if(!p)return material;const m=new THREE.MeshStandardMaterial({color:p.hex,roughness:sheenRoughness[p.sheen]??.75,emissive:p.hex,emissiveIntensity:.15});finishes.push(m);return m};const a=face(w.surfaces?.a?.paint),b=face(w.surfaces?.b?.paint);
       const wall=new THREE.Group();wall.position.set(w.x,spatial.elevations[w.level]||0,w.z);wall.rotation.y=-Math.atan2(w.endZ-w.z,w.endX-w.x)
-      for(let i=0;i<xs.length-1;i++)for(let j=0;j<ys.length-1;j++){const x=(xs[i]+xs[i+1])/2,y=(ys[j]+ys[j+1])/2;if(w.openings.some(o=>x>o.offset&&x<o.offset+o.width&&y>o.sill&&y<o.sill+o.height))continue;const m=new THREE.Mesh(new THREE.BoxGeometry(xs[i+1]-xs[i],ys[j+1]-ys[j],w.thickness),[material,material,material,material,a,b]);m.position.set(x,y,0);wall.add(m)}
+      for(let i=0;i<xs.length-1;i++)for(let j=0;j<ys.length-1;j++){const x=(xs[i]+xs[i+1])/2,y=(ys[j]+ys[j+1])/2;if(w.openings.some(o=>x>o.offset&&x<o.offset+o.width&&y>o.sill&&y<o.sill+o.height))continue;const m=new THREE.Mesh(new THREE.BoxGeometry(xs[i+1]-xs[i],ys[j+1]-ys[j],w.thickness),[material,material,material,material,a,b]);m.position.set(x,y,0);m.userData.archWall=w;wall.add(m)}
       group.add(wall)
     }
     return()=>{root.remove(group);group.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose()});material.dispose();finishes.forEach(m=>m.dispose())}
@@ -696,14 +699,14 @@ export default function Viewer({ blob, label }: Props) {
       <small>{Object.values(records).filter(r=>r.room===reviewRoom&&r.verified).length} physically verified captured components / {Object.values(records).filter(r=>r.room===reviewRoom).length} documented in this room</small>
       <button disabled={!reviewReady} onClick={()=>void saveReview()}>Save room verification</button><small role="status">{reviewStatus}</small>
       </details>
-      <details><summary>Architectural wall editor</summary>
+      <details ref={wallEditorRef}><summary>Architectural wall editor</summary>
       <small>Independent geometry in scan-local meters. Floor elevations are not yet aligned. Original scan is preserved.</small>
       <label>Level<select value={archLevel} onChange={e=>{setArchLevel(e.target.value);setWallDraft({...newWall(),level:e.target.value})}}>{['Basement','First floor','Second floor','Attic','Exterior'].map(l=><option key={l}>{l}</option>)}</select></label>
       <label><input type="checkbox" checked={archSnap} onChange={e=>setArchSnap(e.target.checked)}/> Snap coordinates to 5 cm grid on save</label>
       {(['x','z','endX','endZ','height','thickness'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={wallDraft[k]} onChange={e=>setWallDraft(w=>({...w,[k]:Number(e.target.value)}))}/></label>)}
       <label><input type="checkbox" checked={endpointSnap} onChange={e=>setEndpointSnap(e.target.checked)}/> Snap endpoints within 10 cm</label>
       <label><input type="checkbox" checked={angleSnap} onChange={e=>setAngleSnap(e.target.checked)}/> Snap angle to 15 degrees</label>
-      <details><summary>Independent wall surfaces</summary><label>Face<select value={wallSide} onChange={e=>setWallSide(e.target.value as 'a'|'b')}><option value="a">A — local +Z face</option><option value="b">B — local −Z face</option></select></label><label>Facing room<input value={wallDraft.surfaces?.[wallSide]?.room||''} onChange={e=>updateSurface({room:e.target.value})}/></label><label>Surface material<input value={wallDraft.surfaces?.[wallSide]?.material||''} onChange={e=>updateSurface({material:e.target.value})}/></label><label>Condition<input value={wallDraft.surfaces?.[wallSide]?.condition||''} onChange={e=>updateSurface({condition:e.target.value})}/></label><label>Find paint by name or code<input value={surfaceQuery} onChange={e=>setSurfaceQuery(e.target.value)}/></label>{surfaceQuery.trim()&&catalog.filter(p=>(p.brand+' '+p.name+' '+p.code).toLowerCase().includes(surfaceQuery.toLowerCase())).slice(0,20).map(p=><button key={p.brand+p.code} onClick={()=>updateSurface({paint:{...p,sheen:wallDraft.surfaces?.[wallSide]?.paint?.sheen||'Eggshell'}})}><span style={{display:'inline-block',width:20,height:20,background:p.hex}}/> {p.brand} {p.name} · {p.code}</button>)}{wallDraft.surfaces?.[wallSide]?.paint&&<div>{wallDraft.surfaces[wallSide]?.paint?.name}<label>Sheen<select value={wallDraft.surfaces[wallSide]?.paint?.sheen} onChange={e=>{const p=wallDraft.surfaces?.[wallSide]?.paint;if(p)updateSurface({paint:{...p,sheen:e.target.value as Sheen}})}}>{Object.keys(sheenRoughness).map(k=><option key={k}>{k}</option>)}</select></label><button onClick={()=>updateSurface({paint:undefined})}>Clear paint</button></div>}<small>Save wall to persist both faces. Face A is local +Z; face B is local −Z.</small></details>
+      <details ref={surfaceEditorRef}><summary>Independent wall surfaces</summary><label>Face<select value={wallSide} onChange={e=>setWallSide(e.target.value as 'a'|'b')}><option value="a">A — local +Z face</option><option value="b">B — local −Z face</option></select></label><label>Facing room<input list="wall-room-options" value={wallDraft.surfaces?.[wallSide]?.room||''} onChange={e=>updateSurface({room:e.target.value})}/><datalist id="wall-room-options">{[...new Set([...spatial.rooms.filter(r=>r.level===wallDraft.level).map(r=>r.name),...rooms])].map(r=><option key={r} value={r}/>)}</datalist></label><label>Surface material<input value={wallDraft.surfaces?.[wallSide]?.material||''} onChange={e=>updateSurface({material:e.target.value})}/></label><label>Condition<input value={wallDraft.surfaces?.[wallSide]?.condition||''} onChange={e=>updateSurface({condition:e.target.value})}/></label><label>Find paint by name or code<input value={surfaceQuery} onChange={e=>setSurfaceQuery(e.target.value)}/></label>{surfaceQuery.trim()&&catalog.filter(p=>(p.brand+' '+p.name+' '+p.code).toLowerCase().includes(surfaceQuery.toLowerCase())).slice(0,20).map(p=><button key={p.brand+p.code} onClick={()=>updateSurface({paint:{...p,sheen:wallDraft.surfaces?.[wallSide]?.paint?.sheen||'Eggshell'}})}><span style={{display:'inline-block',width:20,height:20,background:p.hex}}/> {p.brand} {p.name} · {p.code}</button>)}{wallDraft.surfaces?.[wallSide]?.paint&&<div>{wallDraft.surfaces[wallSide]?.paint?.name}<label>Sheen<select value={wallDraft.surfaces[wallSide]?.paint?.sheen} onChange={e=>{const p=wallDraft.surfaces?.[wallSide]?.paint;if(p)updateSurface({paint:{...p,sheen:e.target.value as Sheen}})}}>{Object.keys(sheenRoughness).map(k=><option key={k}>{k}</option>)}</select></label><button onClick={()=>updateSurface({paint:undefined})}>Clear paint</button></div>}<small>Save wall to persist both faces. Face A is local +Z; face B is local −Z.</small></details>
       <small>Wall length: {wallLength(wallDraft).toFixed(3)} m</small>
       {wallDraft.openings.map(o=><div key={o.id}><label>Opening<select value={o.kind} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,kind:e.target.value as Opening['kind']}:p)}))}><option>Door</option><option>Window</option></select></label>{(['offset','width','height','sill'] as const).map(k=><label key={k}>{k} (m)<input type="number" step=".01" value={o[k]} onChange={e=>setWallDraft(w=>({...w,openings:w.openings.map(p=>p.id===o.id?{...p,[k]:Number(e.target.value)}:p)}))}/></label>)}<button onClick={()=>setWallDraft(w=>({...w,openings:w.openings.filter(p=>p.id!==o.id)}))}>Remove opening</button></div>)}
       <button onClick={()=>setWallDraft(w=>({...w,openings:[...w.openings,{id:crypto.randomUUID(),kind:'Door',offset:.3,width:.9,height:2,sill:0}]}))}>Add opening</button>
