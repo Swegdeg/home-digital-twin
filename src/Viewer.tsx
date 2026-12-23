@@ -328,6 +328,42 @@ export default function Viewer({ blob, label }: Props) {
     }catch(e){setAddedStatus('Save failed: '+String(e))}
     finally{setAddedReady(true)}
   }
+  const rooms=['Entryway','Back dining room','Kitchen','Kitchen pantry closet','Living room','Closet','Half bathroom','Garage','Hallway / stairs']
+  const checks=['Scan coverage inspected','Room dimensions physically checked','Openings and boundaries checked','Missing geometry reviewed','Visible systems documented','Materials and condition documented']
+  const [roomChecks,setRoomChecks]=useState<Record<string,{checks:string[];notes:string}>>({})
+  const [reviewRoom,setReviewRoom]=useState('Entryway')
+  const [reviewReady,setReviewReady]=useState(false)
+  const [reviewStatus,setReviewStatus]=useState('')
+  useEffect(()=>{
+    let live=true
+    setRoomChecks({});setReviewReady(false);setReviewStatus('Loading…')
+    void(async()=>{try{
+      const path=await surveyPath('room-verification')
+      const bucket=supabase.storage.from(BUCKET)
+      const list=await bucket.list(path.slice(0,path.lastIndexOf('/')),{search:'room-verification.json'})
+      if(list.error)throw list.error
+      if(list.data.some(x=>x.name==='room-verification.json')){
+        const d=await bucket.download(path);if(d.error)throw d.error
+        const value=JSON.parse(await d.data.text())
+        if(live)setRoomChecks(value)
+      }
+      if(live){setReviewReady(true);setReviewStatus('')}
+    }catch(e){if(live)setReviewStatus('Load failed: '+String(e))}})()
+    return()=>{live=false}
+  },[blob])
+  const review=roomChecks[reviewRoom]||{checks:[],notes:''}
+  const updateReview=(value:{checks:string[];notes:string})=>{setRoomChecks(old=>({...old,[reviewRoom]:value}));setReviewStatus('Unsaved changes')}
+  const saveReview=async()=>{
+    if(!reviewReady)return
+    setReviewReady(false);setReviewStatus('Saving…')
+    try{
+      const path=await surveyPath('room-verification')
+      const result=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(roomChecks)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
+      if(result.error)throw result.error
+      setReviewStatus('Saved privately')
+    }catch(e){setReviewStatus('Save failed: '+String(e))}
+    finally{setReviewReady(true)}
+  }
   const saveSurvey=async()=>{
     if(!selected||!surveyReady)return
     if(survey.verified && (!survey.room || !survey.category || !survey.measurements.trim())) {setSurveyStatus('Enter room, category and physical measurements before verifying.');return}
@@ -412,6 +448,15 @@ export default function Viewer({ blob, label }: Props) {
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:8}}>{photos.map(p=><a key={p.name} href={p.url} target="_blank" rel="noopener noreferrer"><img src={p.url} alt="Private component reference" loading="lazy" style={{width:'100%',height:130,objectFit:'cover',borderRadius:8}}/></a>)}</div>
     </section>}
     <section className="survey-form" style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
+      <details><summary>Room verification checklist</summary>
+      <small>Self-reported inspection progress, not professional certification. Concealed systems and manual placeholders require separate verification.</small>
+      <small>{rooms.filter(r=>checks.every(c=>roomChecks[r]?.checks.includes(c))).length} / {rooms.length} room checklists completed (including unsaved edits)</small>
+      <label>Room<select value={reviewRoom} onChange={e=>setReviewRoom(e.target.value)}>{rooms.map(r=><option key={r}>{r}</option>)}</select></label>
+      {checks.map(c=><label key={c}><input type="checkbox" disabled={!reviewReady} checked={review.checks.includes(c)} onChange={e=>updateReview({...review,checks:e.target.checked?[...review.checks,c]:review.checks.filter(x=>x!==c)})}/>{c}</label>)}
+      <label>Missing items / limitations<textarea disabled={!reviewReady} value={review.notes} onChange={e=>updateReview({...review,notes:e.target.value})}/></label>
+      <small>{Object.values(records).filter(r=>r.room===reviewRoom&&r.verified).length} physically verified captured components / {Object.values(records).filter(r=>r.room===reviewRoom).length} documented in this room</small>
+      <button disabled={!reviewReady} onClick={()=>void saveReview()}>Save room verification</button><small role="status">{reviewStatus}</small>
+      </details>
       <details><summary>Add missing geometry</summary>
       <small>Manual rectangular placeholders, not verified construction geometry. Dimensions and center position use model units (normally meters). Original scan remains unchanged.</small>
       <label>Component type<select value={newName} onChange={e=>setNewName(e.target.value)}>{['Wall','Door','Window','Floor','Cabinet','Fixture','Other'].map(x=><option key={x}>{x}</option>)}</select></label>
