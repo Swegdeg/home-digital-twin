@@ -151,11 +151,11 @@ export default function Viewer({ blob, label }: Props) {
     let disposed = false
     setError('')
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color('#151e29')
+    scene.background = null
     const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 10000)
     camera.position.set(6, 6, 8)
     cameraRef.current = camera
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace
     host.appendChild(renderer.domElement)
