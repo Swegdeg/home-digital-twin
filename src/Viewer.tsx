@@ -1,3 +1,4 @@
+import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type RoomRegion,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import * as THREE from 'three'
@@ -23,24 +24,6 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
-type RoomRegion={id:string;name:string;level:string;points:[number,number][];height:number}
-type ScanOverlay={id:string;name:string;path:string;level:string;x:number;y:number;z:number;angle:number;opacity:number;visible:boolean}
-type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>;overlays?:ScanOverlay[];alignment?:{x:number;y:number;z:number;angle:number}}
-const emptySpatial=():SpatialData=>({rooms:[],elevations:{'First floor':0}})
-const polygonArea=(p:[number,number][])=>Math.abs(p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+v[0]*q[1]-q[0]*v[1]},0))/2
-const simplePolygon=(p:[number,number][])=>{
- const cross=(a:number[],b:number[],c:number[])=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
- const on=(a:number[],b:number[],c:number[])=>Math.abs(cross(a,b,c))<1e-9&&c[0]>=Math.min(a[0],b[0])-1e-9&&c[0]<=Math.max(a[0],b[0])+1e-9&&c[1]>=Math.min(a[1],b[1])-1e-9&&c[1]<=Math.max(a[1],b[1])+1e-9
- for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];if(Math.hypot(a[0]-b[0],a[1]-b[1])<1e-6)return false;for(let j=i+1;j<p.length;j++){if(j===i+1||(i===0&&j===p.length-1))continue;const c=p[j],d=p[(j+1)%p.length];if((cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0)||on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b))return false}}
- return true
-}
-const perimeter=(p:[number,number][])=>p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+Math.hypot(v[0]-q[0],v[1]-q[1])},0)
-type Opening={id:string;kind:'Door'|'Window'|'Pass-through';offset:number;width:number;height:number;sill:number}
-type WallSurface={accent?:boolean;room:string;paint?:PaintAssignment;material?:string;condition?:string}
-type ArchWall={surfaces?:{a?:WallSurface;b?:WallSurface};id:string;level:string;x:number;z:number;endX:number;endZ:number;height:number;thickness:number;openings:Opening[]}
-const newWall=():ArchWall=>({id:crypto.randomUUID(),level:'First floor',x:0,z:0,endX:3,endZ:0,height:2.44,thickness:.114,openings:[]})
-function wallLength(w:ArchWall){return Math.hypot(w.endX-w.x,w.endZ-w.z)}
-function wallValid(w:ArchWall){const l=wallLength(w);return [w.x,w.z,w.endX,w.endZ,w.height,w.thickness].every(Number.isFinite)&&l>.01&&w.height>.01&&w.thickness>.01&&w.openings.every(o=>[o.offset,o.width,o.height,o.sill].every(Number.isFinite)&&o.offset>=0&&o.width>0&&o.height>0&&o.sill>=0&&o.offset+o.width<=l&&o.sill+o.height<=w.height)&&w.openings.every((o,i)=>w.openings.slice(i+1).every(p=>o.offset+o.width<=p.offset||p.offset+p.width<=o.offset||o.sill+o.height<=p.sill||p.sill+p.height<=o.sill))}
 type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
@@ -656,18 +639,18 @@ export default function Viewer({ blob, label }: Props) {
   }
   useEffect(()=>{
     let live=true;setArchReady(false);setWalls([])
-    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text());if(!Array.isArray(data)||!data.every(wallValid))throw Error('Invalid architecture data')}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
+    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseWalls(JSON.parse(await r.data.text()))}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
   useEffect(()=>{
     let live=true;setSpatialReady(false);setSpatial(emptySpatial())
-    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text())}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
+    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseSpatial(JSON.parse(await r.data.text()))}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
   const saveSpatial=async(next:SpatialData)=>{
     if(!spatialReady)return
     setSpatialReady(false)
-    try{const path=await surveyPath('spatial-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setSpatial(next);setSpatialStatus('Saved')}catch(e){setSpatialStatus(String(e))}finally{setSpatialReady(true)}
+    try{parseSpatial(next);const path=await surveyPath('spatial-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setSpatial(next);setSpatialStatus('Saved')}catch(e){setSpatialStatus(String(e))}finally{setSpatialReady(true)}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -743,7 +726,7 @@ export default function Viewer({ blob, label }: Props) {
   const roomFaces=walls.filter(w=>w.level===archLevel).flatMap(w=>(['a','b'] as const).filter(k=>!!bulkRoom.trim()&&w.surfaces?.[k]?.room.trim().toLowerCase()===bulkRoom.trim().toLowerCase()).map(k=>({w,k,surface:w.surfaces![k]!,area:Math.max(0,wallLength(w)*w.height-w.openings.reduce((a,o)=>a+o.width*o.height,0))})))
   const applyRoomPaint=()=>{if(!bulkPaint||!roomFaces.some(f=>!f.surface.accent))return;const next=walls.map(w=>{const faces=roomFaces.filter(f=>f.w.id===w.id&&!f.surface.accent);if(!faces.length)return w;const surfaces={...w.surfaces};for(const f of faces)surfaces[f.k]={...f.surface,paint:bulkPaint};return {...w,surfaces}});void persistWalls(next);const updated=next.find(w=>w.id===wallDraft.id);if(updated)setWallDraft(updated)}
   const persistWalls=async(next:ArchWall[])=>{
-    if(!archReady||!next.every(wallValid)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
+    if(!archReady||!wallsValid(next)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
     setArchReady(false)
     try{const path=await surveyPath('architecture-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setWalls(next);setArchStatus('Saved')}catch(e){setArchStatus(String(e))}finally{setArchReady(true)}
   }

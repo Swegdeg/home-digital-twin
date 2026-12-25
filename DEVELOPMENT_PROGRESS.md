@@ -13,7 +13,7 @@ Phase 0: technical foundation, renderer independence, shared geometry and valida
 - Recorded complete supplied specification and phased tracker.
 
 ## Tests
-3 synthetic viewer integration tests pass: WebGL-disabled selection, 3D retry/hidden rendering, context loss/restoration. TypeScript and production build pass. Existing JS chunk-size warning remains (~1.22 MB before gzip). No real-device/private-scan testing performed.
+23 tests pass, including 3 synthetic viewer integration tests: WebGL-disabled selection, 3D retry/hidden rendering, context loss/restoration. TypeScript and production build pass. Existing JS chunk-size warning remains (~1.22 MB before gzip). No real-device/private-scan testing performed.
 
 ## Known defects / blockers
 - Supabase setup lacks UPDATE policy required by upsert; fix script and provide additive migration next. Live configuration not accessible.
@@ -27,4 +27,6 @@ None applied. Existing JSON formats and paths preserved. Optional architecture.s
 See git log for exact commit IDs. Work is on a development branch. No deployment yet.
 
 ## Exact next task
-Extract wall/room geometry types and validators from Viewer.tsx; add finite/simple polygon and opening regression tests (including the synthetic cabinet half-wall), integrate validation before accepting spatial records. Then add the missing owner-scoped storage UPDATE policy and tests/checks, and continue Phase 0 persistence integrity.
+Add the missing owner-scoped storage UPDATE policy and additive migration documentation. Then cache scan fingerprints per blob, implement schema validation and pending-save recovery for remaining survey records, and continue Phase 0 persistence integrity.
+
+Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.

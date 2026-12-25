@@ -5,3 +5,5 @@ Use Node 22, npm ci, npm test, npm run typecheck, npm run build. Vitest uses jsd
 Required manual regressions: authorized login; reject unapproved users; load existing private scan; floor-plan pan/zoom/pinch/select; edit wall and opening; cabinet half-wall; save/reload; switch 2D/3D; export; disable WebGL and retry; WEBGL_lose_context recovery. Check Firefox/LibreWolf, Chrome/Edge, iPhone Safari, and mobile Chromium. Emulated layouts: 390x844 portrait and 844x390 landscape, plus desktop 1440x900. Actual device tests remain outstanding.
 
 Verify all persistence on synthetic/non-production records first. Test repeated upserts, denied anonymous/cross-user reads/writes, malformed JSON, interrupted saves, proposal isolation and cross-device reload as corresponding systems are implemented. Never substitute browser-emulation claims for physical-device testing. UI accessibility and mobile layout have not yet been verified this session.
+
+Geometry tests cover synthetic cabinet pass-through half-walls, rotated lengths, areas/perimeters, overlapping and out-of-bounds openings, malformed data and duplicate IDs. 23 tests currently pass.

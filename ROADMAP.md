@@ -9,7 +9,8 @@ Allowed statuses: Not started; In progress; Implemented; Tested; Blocked; Requir
 - Tested: automated synthetic viewer tests; deterministic dependency lockfile; production build.
 - Tested: WebGL initialization failure leaves scan floor plan and selection usable; retry and context-loss feedback; pause hidden rendering (mocked renderer integration tests).
 - Requires user validation: actual private scan and physical iPhone/Firefox WebGL-disabled validation.
-- In progress: incremental geometry/data extraction, validation, and persistence reliability.
+- Tested: shared architectural geometry module; wall/opening and room/spatial validation; synthetic half-wall acceptance.
+- In progress: remaining shared data model and persistence reliability.
 - Blocked: production Supabase policy inspection and cross-user live tests require authenticated project access.
 
 ## Complete phased requirements
