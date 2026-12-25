@@ -1,10 +1,10 @@
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Move, Maximize2, RotateCcw } from 'lucide-react'
+import { Move, Maximize2, RotateCcw, Ruler } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
 type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
@@ -51,6 +51,164 @@ const classify = (name:string) => {
 }
 const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
+
+type PlanPoint=[number,number]
+type PlanItem={id:string;name:string;kind:string;points:PlanPoint[]}
+type PlanCamera={zoom:number;x:number;y:number}
+type PlanDimension={id:string;a:PlanPoint;b:PlanPoint;offset:number;approx?:boolean}
+const planDistance=(a:PlanPoint,b:PlanPoint)=>Math.hypot(b[0]-a[0],b[1]-a[1])
+const planFeet=(m:number)=>{const inches=Math.round(m*39.37007874);return Math.floor(inches/12)+"′ "+inches%12+"″"}
+function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,resetToken}:{items:PlanItem[];walls:ArchWall[];rooms:RoomRegion[];selectedId?:string;onSelect:(id:string)=>void;onWall:(wall:ArchWall)=>void;resetToken:number}){
+  const svgRef=useRef<SVGSVGElement>(null)
+  const [camera,setCamera]=useState<PlanCamera>({zoom:1,x:0,y:0})
+  const cameraRef=useRef(camera)
+  const [size,setSize]=useState({width:640,height:480})
+  const [measurements,setMeasurements]=useState(true)
+  const [furniture,setFurniture]=useState(false)
+  const [dragging,setDragging]=useState(false)
+  const pointers=useRef(new Map<number,PlanPoint>())
+  const gesture=useRef<{start:PlanPoint;target:string|null;wall:boolean;moved:boolean}|null>(null)
+  const update=(next:PlanCamera)=>{cameraRef.current=next;setCamera(next)}
+  const fit=()=>update({zoom:1,x:0,y:0})
+  useEffect(()=>{fit()},[resetToken])
+  useEffect(()=>{
+    const el=svgRef.current;if(!el)return
+    const observer=new ResizeObserver(()=>{const r=el.getBoundingClientRect();setSize({width:Math.max(1,r.width),height:Math.max(1,r.height)})})
+    observer.observe(el);return()=>observer.disconnect()
+  },[])
+  const visible=items.filter(p=>p.kind==='Floor'||furniture||['Wall','Door','Window'].includes(p.kind))
+  const points=[...visible.flatMap(p=>p.points),...walls.flatMap(w=>[[w.x,w.z],[w.endX,w.endZ]] as PlanPoint[]),...rooms.flatMap(r=>r.points)].filter(p=>p.every(Number.isFinite))
+  const minX=points.length?Math.min(...points.map(p=>p[0])):0,maxX=points.length?Math.max(...points.map(p=>p[0])):1
+  const minY=points.length?Math.min(...points.map(p=>p[1])):0,maxY=points.length?Math.max(...points.map(p=>p[1])):1
+  const baseW=Math.max(1,maxX-minX)+2,baseH=Math.max(1,maxY-minY)+2
+  const center:PlanPoint=[(minX+maxX)/2,(minY+maxY)/2]
+  const boundsRef=useRef({baseW,baseH})
+  boundsRef.current={baseW,baseH}
+  const scaleAt=(c:PlanCamera)=>{const r=svgRef.current?.getBoundingClientRect();const b=boundsRef.current;return Math.max(.00001,Math.min((r?.width||1)/b.baseW,(r?.height||1)/b.baseH)*c.zoom)}
+  const zoomAt=(factor:number,at?:PlanPoint,from?:PlanPoint)=>{
+    const c=cameraRef.current,r=svgRef.current?.getBoundingClientRect();if(!r)return
+    const zoom=Math.max(.35,Math.min(12,c.zoom*factor))
+    const old=from||at||[r.left+r.width/2,r.top+r.height/2],next=at||old
+    const mid:PlanPoint=[r.left+r.width/2,r.top+r.height/2]
+    const s=scaleAt(c),ns=s*zoom/c.zoom
+    update({zoom,x:c.x+(old[0]-mid[0])/s-(next[0]-mid[0])/ns,y:c.y+(old[1]-mid[1])/s-(next[1]-mid[1])/ns})
+  }
+  const pan=(dx:number,dy:number)=>{const c=cameraRef.current,s=scaleAt(c);update({...c,x:c.x-dx/s,y:c.y-dy/s})}
+  useEffect(()=>{
+    const el=svgRef.current;if(!el)return
+    const wheel=(e:WheelEvent)=>{e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1);zoomAt(Math.exp(-Math.max(-250,Math.min(250,delta))*.003),[e.clientX,e.clientY])}
+    el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)
+  },[])
+  const endPointer=(e:PointerEvent<SVGSVGElement>,cancel=false)=>{
+    if(!pointers.current.has(e.pointerId))return
+    const g=gesture.current,hadMultiple=pointers.current.size>1
+    pointers.current.delete(e.pointerId)
+    if(!cancel&&!hadMultiple&&!pointers.current.size&&g&&!g.moved&&g.target){
+      if(g.wall){const w=walls.find(w=>w.id===g.target);if(w)onWall(w)}else onSelect(g.target)
+    }
+    if(!pointers.current.size){gesture.current=null;setDragging(false)}
+    else if(g)g.moved=true
+    if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)
+  }
+  const w=baseW/camera.zoom,h=baseH/camera.zoom
+  const left=center[0]+camera.x-w/2,top=center[1]+camera.y-h/2
+  const scale=Math.max(.00001,Math.min(size.width/w,size.height/h))
+  const font=Math.min(.65,Math.max(.045,12/scale))
+  const dimensions:PlanDimension[]=[]
+  if(points.length){
+    dimensions.push({id:'overall-x',a:[minX,minY],b:[maxX,minY],offset:-.65,approx:items.length>0},{id:'overall-y',a:[maxX,minY],b:[maxX,maxY],offset:-.65,approx:items.length>0})
+  }
+  for(const wall of walls) {
+    const a:PlanPoint=[wall.x,wall.z],b:PlanPoint=[wall.endX,wall.endZ],l=planDistance(a,b)
+    if(l<.001)continue
+    dimensions.push({id:'wall-'+wall.id,a,b,offset:Math.max(.18,wall.thickness/2+.12)})
+    for(const o of wall.openings){const dx=(b[0]-a[0])/l,dy=(b[1]-a[1])/l;dimensions.push({id:'opening-'+wall.id+'-'+o.id,a:[a[0]+dx*o.offset,a[1]+dy*o.offset],b:[a[0]+dx*(o.offset+o.width),a[1]+dy*(o.offset+o.width)],offset:-Math.max(.18,wall.thickness/2+.12)})}
+  }
+  for(const p of visible){
+    if(!['Wall','Door','Window'].includes(p.kind)||p.points.length<4)continue
+    const edges=p.points.map((a,i)=>({a,b:p.points[(i+1)%p.points.length]})).sort((s,t)=>planDistance(t.a,t.b)-planDistance(s.a,s.b))
+    const edge=edges[0];if(planDistance(edge.a,edge.b)<.12)continue
+    dimensions.push({id:'scan-'+p.id,...edge,offset:.14,approx:true})
+  }
+  const occupied:{x:number;y:number;w:number;h:number}[]=[]
+  const dimensionMarks=measurements?dimensions.flatMap(d=>{
+    const l=planDistance(d.a,d.b);if(l<.001||!Number.isFinite(l))return []
+    const nx=-(d.b[1]-d.a[1])/l,ny=(d.b[0]-d.a[0])/l
+    const a:PlanPoint=[d.a[0]+nx*d.offset,d.a[1]+ny*d.offset],b:PlanPoint=[d.b[0]+nx*d.offset,d.b[1]+ny*d.offset]
+    const label=(d.approx?'~':'')+planFeet(l),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2
+    const box={x,y,w:font*(label.length*.62+1),h:font*1.45}
+    if(x<left||x>left+w||y<top||y>top+h||l*scale<24||occupied.some(o=>Math.abs(o.x-x)<(o.w+box.w)/2&&Math.abs(o.y-y)<(o.h+box.h)/2))return []
+    occupied.push(box)
+    const tick=4/scale,dir=d.offset<0?-1:1
+    return [<g key={d.id} className="plan-dimension">
+      <line x1={d.a[0]} y1={d.a[1]} x2={a[0]+nx*tick*dir} y2={a[1]+ny*tick*dir}/>
+      <line x1={d.b[0]} y1={d.b[1]} x2={b[0]+nx*tick*dir} y2={b[1]+ny*tick*dir}/>
+      <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]}/>
+      {[a,b].map((p,i)=><line key={i} x1={p[0]-tick*(nx-ny)*.65} y1={p[1]-tick*(ny+nx)*.65} x2={p[0]+tick*(nx-ny)*.65} y2={p[1]+tick*(ny+nx)*.65}/>)}
+      <text x={x} y={y} fontSize={font*.9} textAnchor="middle" dominantBaseline="central">{label}</text>
+    </g>]
+  }):[]
+  const poly=(p:PlanPoint[])=>p.map(q=>q.join(',')).join(' ')
+  const gridStep=scale>150?.25:scale>65?.5:scale>25?1:scale>10?2:5
+  const scaleMeters=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50,100].reduce((best,m)=>Math.abs(m*scale-65)<Math.abs(best*scale-65)?m:best,.01)
+  return <div className="floor-plan">
+    <div className="plan-toolbar">
+      <div className="plan-glass plan-nav" aria-label="Plan navigation">
+        <button type="button" onClick={()=>zoomAt(1/1.25)} aria-label="Zoom out" title="Zoom out (−)">−</button>
+        <span className="plan-percent">{Math.round(camera.zoom*100)}%</span>
+        <button type="button" onClick={()=>zoomAt(1.25)} aria-label="Zoom in" title="Zoom in (+)">+</button>
+        <button type="button" onClick={fit} title="Fit plan (0)">Fit</button>
+      </div>
+      <div className="plan-glass plan-options">
+        <button type="button" aria-pressed={measurements} onClick={()=>setMeasurements(v=>!v)} title="Toggle measurements (M)"><Ruler size={16}/> Measurements</button>
+        <button type="button" aria-pressed={furniture} onClick={()=>setFurniture(v=>!v)}>Furniture</button>
+      </div>
+    </div>
+    <svg ref={svgRef} tabIndex={0} role="group" aria-label="Interactive floor plan. Drag to pan; scroll or pinch to zoom. Arrow keys or WASD pan, plus and minus zoom, zero fits, M toggles measurements." className={'plan-drawing'+(dragging?' dragging':'')} viewBox={[left,top,w,h].join(' ')}
+      onContextMenu={e=>e.preventDefault()}
+      onPointerDown={e=>{
+        if(e.pointerType==='mouse'&&![0,1,2].includes(e.button))return
+        const p:PlanPoint=[e.clientX,e.clientY],target=(e.target as Element).closest('[data-plan-id]')
+        if(!pointers.current.size){gesture.current={start:p,target:e.button===0?target?.getAttribute('data-plan-id')||null:null,wall:target?.getAttribute('data-plan-wall')==='true',moved:false};e.currentTarget.focus({preventScroll:true})}
+        else if(gesture.current)gesture.current.moved=true
+        pointers.current.set(e.pointerId,p);e.currentTarget.setPointerCapture(e.pointerId);setDragging(true)
+      }}
+      onPointerMove={e=>{
+        const before=pointers.current.get(e.pointerId);if(!before)return
+        const next:PlanPoint=[e.clientX,e.clientY],other=[...pointers.current.entries()].find(([id])=>id!==e.pointerId)?.[1]
+        pointers.current.set(e.pointerId,next)
+        const g=gesture.current;if(g&&planDistance(g.start,next)>5)g.moved=true
+        if(other){const beforeDistance=planDistance(before,other),nextDistance=planDistance(next,other);if(beforeDistance>1&&nextDistance>1)zoomAt(nextDistance/beforeDistance,[(next[0]+other[0])/2,(next[1]+other[1])/2],[(before[0]+other[0])/2,(before[1]+other[1])/2])}
+        else if(g?.moved)pan(next[0]-before[0],next[1]-before[1])
+      }}
+      onPointerUp={e=>endPointer(e)} onPointerCancel={e=>endPointer(e,true)} onLostPointerCapture={e=>endPointer(e,true)}
+      onKeyDown={e=>{
+        const key=e.key.toLowerCase(),step=e.shiftKey?100:35
+        if(['arrowleft','a'].includes(key))pan(step,0)
+        else if(['arrowright','d'].includes(key))pan(-step,0)
+        else if(['arrowup','w'].includes(key))pan(0,step)
+        else if(['arrowdown','s'].includes(key))pan(0,-step)
+        else if(['+','='].includes(key))zoomAt(1.25)
+        else if(['-','_'].includes(key))zoomAt(1/1.25)
+        else if(['0','home'].includes(key))fit()
+        else if(key==='m'&&!e.repeat)setMeasurements(v=>!v)
+        else return
+        e.preventDefault()
+      }}>
+      <defs><pattern id="floorplan-grid" width={gridStep} height={gridStep} patternUnits="userSpaceOnUse"><path d={`M ${gridStep} 0 H 0 V ${gridStep}`} fill="none" stroke="#c9e7ff" strokeOpacity=".10" strokeWidth=".7" vectorEffect="non-scaling-stroke"/></pattern></defs>
+      <rect x={left-w} y={top-h} width={w*3} height={h*3} fill="url(#floorplan-grid)" pointerEvents="none"/>
+      {visible.filter(p=>p.kind==='Floor').map(p=><polygon key={p.id} points={poly(p.points)} className="plan-floor"/>)}
+      {rooms.map(r=><polygon key={r.id} points={poly(r.points)} className="plan-room"/>)}
+      {visible.filter(p=>p.kind!=='Floor').map(p=><polygon key={p.id} data-plan-id={p.id} points={poly(p.points)} className={'plan-object plan-'+p.kind.toLowerCase()+(selectedId===p.id?' selected':'')}><title>{p.name}</title></polygon>)}
+      {walls.map(w=><g key={w.id} data-plan-id={w.id} data-plan-wall="true" className="plan-arch"><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} strokeWidth={w.thickness}/>{w.openings.map(o=>{const l=wallLength(w);if(l<.001)return null;const dx=(w.endX-w.x)/l,dz=(w.endZ-w.z)/l;return <line key={o.id} className={o.sill>0?'plan-window':'plan-door'} x1={w.x+dx*o.offset} y1={w.z+dz*o.offset} x2={w.x+dx*(o.offset+o.width)} y2={w.z+dz*(o.offset+o.width)} strokeWidth={w.thickness*.8}/>})}</g>)}
+      {rooms.filter(r=>r.points.length>2).map(r=>{const x=r.points.reduce((a,p)=>a+p[0],0)/r.points.length,y=r.points.reduce((a,p)=>a+p[1],0)/r.points.length;return <g key={r.id} className="plan-room-label" pointerEvents="none"><text x={x} y={y} fontSize={font*1.12} textAnchor="middle">{r.name}</text>{measurements&&<text x={x} y={y+font*1.35} fontSize={font*.92} textAnchor="middle">{(polygonArea(r.points)*10.7639).toFixed(0)} ft²</text>}</g>})}
+      {dimensionMarks}
+    </svg>
+    {!points.length&&<div className="plan-empty plan-glass">No floor plan geometry available yet.</div>}
+    <div className="plan-footer"><span>{measurements?'~ Scan estimates · Verify on site':'Measurements hidden'}</span>{measurements&&<span className="plan-scale"><i style={{width:scaleMeters*scale}}/>{planFeet(scaleMeters)}</span>}</div>
+  </div>
+}
+
 export default function Viewer({ blob, label }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<OrbitControls | null>(null)
@@ -624,20 +782,16 @@ export default function Viewer({ blob, label }: Props) {
       setSurveyStatus('Saved privately')
     }catch(e){setSurveyStatus('Save failed: '+(e instanceof Error?e.message:String(e)))}
   }
-  const reset = () => fitRef.current?.()
-  const [planZoom,setPlanZoom]=useState(1)
-  const [planFurniture,setPlanFurniture]=useState(false)
+  const [planReset,setPlanReset]=useState(0)
+  const reset = () => {if(mode==='overhead')setPlanReset(v=>v+1);else fitRef.current?.()}
   const planItems:{id:string;name:string;kind:string;points:[number,number][]}[]=[]
   if(mode==='overhead'&&modelRef.current&&objects){
     const root=modelRef.current;root.updateWorldMatrix(true,true)
     const inverse=root.matrixWorld.clone().invert()
-    root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const id=String(o.userData.surveyId),name=o.name||o.parent?.name||id,kind=records[id]?.category||classify(name);if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[id]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}planItems.push({id,name,kind,points:pts})})
+    root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const id=String(o.userData.surveyId),name=o.name||o.parent?.name||id,kind=records[id]?.category||classify(name)||classify(o.parent?.name||'');if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[id]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}if(pts.every(p=>p.every(Number.isFinite)))planItems.push({id,name,kind,points:pts})})
   }
   const planWalls=walls.filter(w=>w.level===archLevel),planRooms=spatial.rooms.filter(r=>r.level===archLevel)
-  const planPoints=[...planItems.flatMap(p=>p.points),...planWalls.flatMap(w=>[[w.x,w.z],[w.endX,w.endZ]]),...planRooms.flatMap(r=>r.points)]
-  const minX=Math.min(0,...planPoints.map(p=>p[0])),maxX=Math.max(1,...planPoints.map(p=>p[0])),minZ=Math.min(0,...planPoints.map(p=>p[1])),maxZ=Math.max(1,...planPoints.map(p=>p[1]))
-  const planW=(maxX-minX+2)/planZoom,planH=(maxZ-minZ+2)/planZoom
-  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);reset()}
+  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.()}
   useEffect(()=>{let live=true;void loadPaintCatalog().then(rows=>{if(live){setCatalog(rows);setCatalogStatus(rows.length+' cached colors')}}).catch(e=>{if(live)setCatalogStatus(String(e))});return()=>{live=false}},[])
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -656,10 +810,44 @@ export default function Viewer({ blob, label }: Props) {
     }
     mesh.material=Array.isArray(mesh.material)?mesh.material.map(recolor):recolor(mesh.material)
   }
-  return <section className="viewer-wrap twin-workspace" aria-label="3D model viewer"><style>{` .sheet-toggle{display:none} .twin-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,350px);grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0}.twin-workspace .viewer-toolbar,.twin-workspace .view-modes{grid-column:1/-1}.twin-workspace .canvas{grid-column:1;grid-row:3;height: min(72dvh,850px);min-height:360px}.twin-workspace .workspace-panel{grid-column:2;grid-row:3;min-width:0;max-height:min(72dvh,850px);overflow:auto;border-left:1px solid #344b5e;background:#172431}.twin-workspace .viewer-bottom{grid-column:1/-1}.workspace-tabs{display:flex;gap:4px;overflow-x:auto;padding:8px;position:sticky;top:0;background:#172431;z-index:2}.workspace-tabs button,.view-modes button{border:1px solid #40566a;border-radius:8px;padding:9px 12px;background:#223447;color:#e7eff8;white-space:nowrap;min-height:40px}.workspace-tabs button[aria-pressed=true],.view-modes button[aria-pressed=true]{background:#67b4cf;color:#10212c}.workspace-panel [hidden]{display:none!important}.workspace-panel details{border:1px solid #344b5e;border-radius:9px;padding:10px;min-width:0}.workspace-panel summary{cursor:pointer;font-weight:650;padding:5px 0}.workspace-panel details[open]>summary{margin-bottom:12px}.workspace-panel .survey-form button{font-size:13px;min-height:40px;padding:8px}.workspace-panel .survey-form{min-width:0}.workspace-panel .survey-form input,.workspace-panel .survey-form select{max-width:100%}@media(max-width:1000px){.sheet-toggle{display:block;width:100%;min-height:44px;background:#223447;color:#e7eff8;border:0;border-bottom:1px solid #40566a;font-weight:600}.workspace-panel.collapsed>div,.workspace-panel.collapsed>section{display:none!important}.workspace-panel.expanded{position:fixed;bottom:0;left:0;right:0;z-index:18;max-height:55dvh!important;overflow:auto;overscroll-behavior:contain;border-radius:18px 18px 0 0;box-shadow:0 -12px 40px #0008;padding-bottom:env(safe-area-inset-bottom)}.twin-workspace{display:flex;flex-direction:column}.twin-workspace .canvas{height:55dvh;min-height:240px}.twin-workspace .workspace-panel{max-height:none;border-left:0;border-top:1px solid #344b5e}.workspace-tabs{position:sticky;top:44px}.sheet-toggle{position:sticky;top:0;z-index:3}.twin-workspace .viewer-bottom{order:2}}`}</style>
-    <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
+  return <section className="viewer-wrap twin-workspace" aria-label="3D model viewer"><style>{` .sheet-toggle{display:none} .twin-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,350px);grid-template-rows:auto auto minmax(0,1fr) auto;min-width:0}.twin-workspace .viewer-toolbar,.twin-workspace .view-modes{grid-column:1/-1}.twin-workspace .canvas{grid-column:1;grid-row:3;height: min(72dvh,850px);min-height:360px}.twin-workspace .workspace-panel{grid-column:2;grid-row:3;min-width:0;max-height:min(72dvh,850px);overflow:auto;border-left:1px solid #344b5e;background:#172431}.twin-workspace .viewer-bottom{grid-column:1/-1}.workspace-tabs{display:flex;gap:4px;overflow-x:auto;padding:8px;position:sticky;top:0;background:#172431;z-index:2}.workspace-tabs button,.view-modes button{border:1px solid #40566a;border-radius:8px;padding:9px 12px;background:#223447;color:#e7eff8;white-space:nowrap;min-height:40px}.workspace-tabs button[aria-pressed=true],.view-modes button[aria-pressed=true]{background:#67b4cf;color:#10212c}.workspace-panel [hidden]{display:none!important}.workspace-panel details{border:1px solid #344b5e;border-radius:9px;padding:10px;min-width:0}.workspace-panel summary{cursor:pointer;font-weight:650;padding:5px 0}.workspace-panel details[open]>summary{margin-bottom:12px}.workspace-panel .survey-form button{font-size:13px;min-height:40px;padding:8px}.workspace-panel .survey-form{min-width:0}.workspace-panel .survey-form input,.workspace-panel .survey-form select{max-width:100%}@media(max-width:1000px){.sheet-toggle{display:block;width:100%;min-height:44px;background:#223447;color:#e7eff8;border:0;border-bottom:1px solid #40566a;font-weight:600}.workspace-panel.collapsed>div,.workspace-panel.collapsed>section{display:none!important}.workspace-panel.expanded{position:fixed;bottom:0;left:0;right:0;z-index:18;max-height:55dvh!important;overflow:auto;overscroll-behavior:contain;border-radius:18px 18px 0 0;box-shadow:0 -12px 40px #0008;padding-bottom:env(safe-area-inset-bottom)}.twin-workspace{display:flex;flex-direction:column}.twin-workspace .canvas{height:55dvh;min-height:240px}.twin-workspace .workspace-panel{max-height:none;border-left:0;border-top:1px solid #344b5e}.workspace-tabs{position:sticky;top:44px}.sheet-toggle{position:sticky;top:0;z-index:3}.twin-workspace .viewer-bottom{order:2}}`}</style><style>{`
+.floor-plan{position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;color:#e7f3ff;background:radial-gradient(ellipse at 15% 15%,#85bbef1f,transparent 60%),radial-gradient(ellipse at 92% 80%,#72a6b91c,transparent 65%),#0b182d38;isolation:isolate}
+.plan-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px 6px;z-index:1}
+.plan-glass{border:1px solid var(--glass-edge,#dceaff30);border-radius:18px;background:linear-gradient(145deg,#d5ecff24,#a9c8ed0c),var(--glass,#19273975);box-shadow:inset 0 1px 0 #ffffff26,0 5px 18px #0002;backdrop-filter:blur(20px) saturate(155%);-webkit-backdrop-filter:blur(20px) saturate(155%)}
+.plan-nav,.plan-options{display:flex;align-items:center;gap:3px;padding:4px;min-width:0}
+.plan-options{margin-left:auto}
+.plan-toolbar button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:38px;min-height:36px;padding:6px 10px;border:1px solid transparent;border-radius:12px;background:transparent;color:#e9f4ff;font-size:12px;font-weight:650;white-space:nowrap}
+.plan-toolbar button:hover{background:#d1e9ff20}
+.plan-toolbar button[aria-pressed=true]{background:linear-gradient(145deg,#d0edff90,#7cbcf06b);color:#081b2b;border-color:#e9f7ff80;box-shadow:inset 0 1px 0 #ffffff40}
+.plan-percent{font-size:11px;font-variant-numeric:tabular-nums;color:#c3d9ed;min-width:35px;text-align:center}
+.plan-drawing{width:100%;height:100%;min-height:0;display:block;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab;outline:none}
+.plan-drawing:focus-visible{outline:2px solid var(--accent,#a4d8ff);outline-offset:-3px;border-radius:10px}
+.plan-drawing.dragging,.plan-drawing.dragging *{cursor:grabbing!important}
+.plan-floor{fill:#c6e6ff12;stroke:#c6e6ff42;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.plan-room{fill:#78c7f414;stroke:#9cd8ff70;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.plan-object{fill:#c4d9ee35;stroke:#b8cfe77a;stroke-width:1;vector-effect:non-scaling-stroke;cursor:pointer}
+.plan-wall{fill:#a8cbe4a6;stroke:#e1f3ffa6}
+.plan-door{fill:#e7bd7da6;stroke:#f2d4a2}
+.plan-window{fill:#63cbfac4;stroke:#a5e5ff}
+.plan-object:hover,.plan-object.selected{stroke:#fff;stroke-width:2;filter:brightness(1.28)}
+.plan-arch{stroke:#d3e7f7;cursor:pointer}
+.plan-arch .plan-window{stroke:#61c9fa}
+.plan-arch .plan-door{stroke:#ecc88f}
+.plan-room-label text,.plan-dimension text{fill:#edf7ff;paint-order:stroke;stroke:#142539;stroke-width:3.5;stroke-linejoin:round;vector-effect:non-scaling-stroke;font-weight:600}
+.plan-room-label text+text{fill:#bfdbf1;font-weight:500}
+.plan-dimension{pointer-events:none}
+.plan-dimension line{stroke:#9ed9ff;stroke-opacity:.85;stroke-width:1;vector-effect:non-scaling-stroke}
+.plan-dimension text{fill:#cdeaff;font-weight:650}
+.plan-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px;padding:5px 12px 8px;color:#c1d3e6;font-size:10px;pointer-events:none}
+.plan-scale{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.plan-scale i{height:6px;border:solid #b9d8f4;border-width:0 1px 1px;display:block}
+.plan-empty{position:absolute;left:50%;top:54%;transform:translate(-50%,-50%);padding:12px;text-align:center;font-size:13px;pointer-events:none}
+@media(max-width:600px){.plan-toolbar{padding:6px 6px 3px;gap:4px}.plan-options{margin-left:0}.plan-toolbar button{min-height:40px;padding:5px 8px;font-size:11px}.plan-nav,.plan-options{border-radius:15px;padding:2px}.plan-footer{padding:4px 8px 7px;font-size:10px}}
+@media(prefers-reduced-transparency:reduce){.plan-glass{background:#23364a;backdrop-filter:none;-webkit-backdrop-filter:none}.floor-plan{background:#15283c}}
+`}</style>
+    <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.parentElement?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
     <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button></div>
-    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<div style={{position:'absolute',inset:0,background:'#f6f5ef',color:'#172b39',display:'flex',flexDirection:'column',overflow:'hidden'}}><div style={{display:'flex',gap:8,alignItems:'center',padding:8,flexWrap:'wrap'}}><strong>2D floor plan</strong><button onClick={()=>setPlanZoom(z=>Math.max(.5,z/1.25))}>−</button><button onClick={()=>setPlanZoom(z=>Math.min(5,z*1.25))}>+</button><button onClick={()=>setPlanZoom(1)}>Fit</button><label><input type="checkbox" checked={planFurniture} onChange={e=>setPlanFurniture(e.target.checked)}/> Furniture</label></div><svg style={{width:'100%',flex:1,minHeight:0}} viewBox={[(minX+maxX-planW)/2,(minZ+maxZ-planH)/2,planW,planH].join(' ')}><g>{planItems.filter(p=>p.kind==='Floor').map(p=><polygon key={p.id} points={p.points.map(q=>q.join(',')).join(' ')} fill="#e4e8e6" stroke="#bac5c5" strokeWidth=".025"/>)}{planRooms.map(r=><g key={r.id}><polygon points={r.points.map(p=>p.join(',')).join(' ')} fill="#dcebf2" stroke="#a6bcc8" strokeWidth=".025"/><text x={r.points.reduce((a,p)=>a+p[0],0)/r.points.length} y={r.points.reduce((a,p)=>a+p[1],0)/r.points.length} fontSize=".19" textAnchor="middle" fill="#203b4b">{r.name} · {(polygonArea(r.points)*10.7639).toFixed(0)} ft²</text></g>)}{planItems.filter(p=>p.kind!=='Floor'&&(planFurniture||['Wall','Door','Window'].includes(p.kind))).map(p=><polygon key={p.id} points={p.points.map(q=>q.join(',')).join(' ')} fill={p.kind==='Wall'?'#34434b':p.kind==='Window'?'#91cce0':p.kind==='Door'?'#d8b68b':'#d0d5d6'} stroke="#56636a" strokeWidth=".025" onClick={()=>{selectById(p.id);setWorkspace('inspect');setPanelExpanded(true)}}/>)}{planWalls.map(w=><g key={w.id} onClick={()=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#152d3b" strokeWidth={w.thickness}/>{w.openings.map(o=>{const l=wallLength(w),dx=(w.endX-w.x)/l,dz=(w.endZ-w.z)/l;return <line key={o.id} x1={w.x+dx*o.offset} y1={w.z+dz*o.offset} x2={w.x+dx*(o.offset+o.width)} y2={w.z+dz*(o.offset+o.width)} stroke={o.sill>0?'#85b6c9':'#f6f5ef'} strokeWidth={w.thickness*.8}/>})}<text x={(w.x+w.endX)/2} y={(w.z+w.endZ)/2-.16} fontSize=".15" textAnchor="middle" fill="#172b39">{(wallLength(w)*3.28084).toFixed(2)} ft</text></g>)}</g></svg><small style={{padding:8}}>Scan footprints are approximate · Dark walls · Blue windows / raised openings · Tan doors · Dimensions and room areas from architectural records</small></div>}</div>
+    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} onSelect={id=>{selectById(id);setWorkspace('inspect');setPanelExpanded(true)}} onWall={w=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}/>}</div>
     <div className={"workspace-panel "+(panelExpanded?"expanded":"collapsed")}><button className="sheet-toggle" aria-expanded={panelExpanded} onClick={()=>setPanelExpanded(v=>!v)}>{panelExpanded?"Collapse tools":"Open tools"} · {workspace}</button><nav className="workspace-tabs" aria-label="Model tools">{([['inspect','Inspect'],['rooms','Rooms'],['paint','Paint'],['estimate','Estimate'],['geometry','Build'],['scans','Scans']] as const).map(([id,name])=><button key={id} aria-pressed={workspace===id} onClick={()=>{setWorkspace(id);setPanelExpanded(true)}}>{name}</button>)}</nav><div hidden={workspace!=='inspect'}>
     <div style={{padding:12,borderTop:'1px solid #304657',display:'grid',gap:8}}>
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
@@ -817,6 +1005,6 @@ export default function Viewer({ blob, label }: Props) {
       </details>
     </div></section></div>
     {error && <p className="view-error">{error}</p>}
-    <div className="viewer-bottom"><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></div>
+    <div className="viewer-bottom">{mode==='angled'?<><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></>:<span className="hint"><Move size={14}/> Drag to pan · Scroll / pinch to zoom · Arrow keys / WASD · + / − · 0 to fit</span>}</div>
   </section>
 }
