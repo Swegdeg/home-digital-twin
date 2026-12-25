@@ -1,4 +1,11 @@
 import {test,expect} from '@playwright/test'
+test('signed-out shell does not load the modeling workspace',async({page})=>{
+ const requests:string[]=[]
+ page.on('request',request=>requests.push(request.url()))
+ await page.goto('/home-digital-twin/')
+ await expect(page.getByRole('button',{name:'Sign in securely'})).toBeVisible()
+ expect(requests.some(url=>url.includes('/src/Viewer.tsx'))).toBe(false)
+})
 test('floor plan loads, navigates and saves reversible walls with WebGL disabled',async({page,isMobile})=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
  await page.goto('/home-digital-twin/tests/browser/harness.html')

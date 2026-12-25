@@ -1,6 +1,7 @@
+import {emptyProduct,validProduct,defaultCorrection,blank,parseSurvey,parseAdded,parseRoomChecks,type ProductSpec,type Survey,type Added} from './model/survey'
 import {serializeFloorPlan} from './model/planExport'
 import FloorPlan from './components/FloorPlan'
-import {parseScan,initializeScan,disposeScene} from './model/scan'
+import {parseScan,initializeScan,disposeScene,validateGlb} from './model/scan'
 import {scanFingerprint} from './persistence/scanFingerprint'
 import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
@@ -8,13 +9,9 @@ import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
-type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
-const emptyProduct=():ProductSpec=>({brand:'',model:'',kind:'Refrigerator',source:'',width:0,height:0,depth:0,clearance:0,color:'#aab1b8',replace:false})
-const validProduct=(p:ProductSpec)=>[p.width,p.height,p.depth].every(n=>Number.isFinite(n)&&n>0&&n<=10000)&&Number.isFinite(p.clearance)&&p.clearance>=0&&p.clearance<=10000
 function proceduralProduct(p:ProductSpec){
   const g=new THREE.Group(),w=p.width/1000,h=p.height/1000,d=p.depth/1000
   const body=new THREE.MeshStandardMaterial({color:p.color,metalness:.35,roughness:.45})
@@ -28,15 +25,10 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
-type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
-type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
-const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
-type Survey = {wallLink?:{wallId:string;face:'a'|'b'};proposedPaint?:PaintAssignment;productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
 }
-const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
 
 export default function Viewer({ blob, label }: Props) {
@@ -317,8 +309,8 @@ export default function Viewer({ blob, label }: Props) {
           if(data?.some(x=>x.name===filename)){
             const result=await supabase.storage.from(BUCKET).download(path)
             if(result.error)throw result.error
-            const record=JSON.parse(await result.data.text())
-            if(active)setSurvey({...blank(),category:classify(selected.name),...record})
+            const record=parseSurvey(JSON.parse(await result.data.text()),classify(selected.name))
+            if(active)setSurvey(record)
           }
           if(active)setSurveyReady(true)
         }catch(e){if(active)setSurveyStatus('Could not load survey: '+(e instanceof Error?e.message:String(e)))}
@@ -346,7 +338,7 @@ export default function Viewer({ blob, label }: Props) {
           const batch=await Promise.all(files.slice(i,i+8).map(async file=>{
             const result=await bucket.download(folder+'/'+file.name)
             if(result.error)throw result.error
-            return [file.name.slice(0,-5),JSON.parse(await result.data.text())] as [string,Survey]
+            return [file.name.slice(0,-5),parseSurvey(JSON.parse(await result.data.text()))] as [string,Survey]
           }))
           entries.push(...batch)
         }
@@ -401,7 +393,7 @@ export default function Viewer({ blob, label }: Props) {
         if(result.data.some(x=>x.name==='added-geometry.json')){
           const d=await bucket.download(path)
           if(d.error)throw d.error
-          if(live)setAdded(JSON.parse(await d.data.text()))
+          if(live)setAdded(parseAdded(JSON.parse(await d.data.text())))
         }
         if(live)setAddedReady(true)
       }catch(e){if(live)setAddedStatus('Load failed: '+String(e))}
@@ -428,6 +420,7 @@ export default function Viewer({ blob, label }: Props) {
     if(!addedReady)return
     setAddedReady(false);setAddedStatus('Saving…')
     try{
+      parseAdded(next)
       const path=await surveyPath('added-geometry')
       const result=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
       if(result.error)throw result.error
@@ -451,7 +444,7 @@ export default function Viewer({ blob, label }: Props) {
       if(list.error)throw list.error
       if(list.data.some(x=>x.name==='room-verification.json')){
         const d=await bucket.download(path);if(d.error)throw d.error
-        const value=JSON.parse(await d.data.text())
+        const value=parseRoomChecks(JSON.parse(await d.data.text()))
         if(live)setRoomChecks(value)
       }
       if(live){setReviewReady(true);setReviewStatus('')}
@@ -515,13 +508,13 @@ export default function Viewer({ blob, label }: Props) {
   const uploadOverlay=async(file:File)=>{
     if(!spatialReady||!file.name.toLowerCase().endsWith('.glb'))return
     setOverlayStatus('Uploading private scan…')
-    try{const id=crypto.randomUUID();const path=(await surveyPath('spatial-v1')).replace(/\.json$/,'')+'/overlays/'+id+'.glb';const r=await supabase.storage.from(BUCKET).upload(path,file,{contentType:'model/gltf-binary'});if(r.error)throw r.error;const overlay:ScanOverlay={id,name:file.name,path,level:archLevel,x:0,y:0,z:0,angle:0,opacity:.6,visible:true};await saveSpatial({...spatial,overlays:[...(spatial.overlays||[]),overlay]});setOverlayDraft(overlay);setOverlayStatus('Upload finished; check saved record status')}catch(e){setOverlayStatus(String(e))}
+    try{validateGlb(await file.arrayBuffer());const id=crypto.randomUUID();const path=(await surveyPath('spatial-v1')).replace(/\.json$/,'')+'/overlays/'+id+'.glb';const r=await supabase.storage.from(BUCKET).upload(path,file,{contentType:'model/gltf-binary'});if(r.error)throw r.error;const overlay:ScanOverlay={id,name:file.name,path,level:archLevel,x:0,y:0,z:0,angle:0,opacity:.6,visible:true};await saveSpatial({...spatial,overlays:[...(spatial.overlays||[]),overlay]});setOverlayDraft(overlay);setOverlayStatus('Upload finished; check saved record status')}catch(e){setOverlayStatus(String(e))}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
     let live=true;const group=new THREE.Group();root.add(group)
-    const dispose=(model:THREE.Object3D)=>model.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m.dispose()}})
-    for(const a of (spatial.overlays||[]).filter(a=>a.visible&&a.level===archLevel)){void(async()=>{try{const r=await supabase.storage.from(BUCKET).download(a.path);if(r.error)throw r.error;const gltf=await new GLTFLoader().parseAsync(await r.data.arrayBuffer(),'');if(!live){dispose(gltf.scene);return}const wrapper=new THREE.Group();wrapper.position.set(a.x,a.y,a.z);wrapper.rotation.y=a.angle*Math.PI/180;gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){delete o.userData.surveyId;for(const m of Array.isArray(o.material)?o.material:[o.material]){m.opacity=a.opacity;m.transparent=a.opacity<1;m.depthWrite=a.opacity===1;m.needsUpdate=true}}});wrapper.add(gltf.scene);group.add(wrapper)}catch(e){if(live)setOverlayStatus(a.name+': '+String(e))}})()}
+    const dispose=disposeScene
+    for(const a of (spatial.overlays||[]).filter(a=>a.visible&&a.level===archLevel)){void(async()=>{try{const r=await supabase.storage.from(BUCKET).download(a.path);if(r.error)throw r.error;const model=await parseScan(r.data);if(!live){dispose(model);return}const wrapper=new THREE.Group();wrapper.position.set(a.x,a.y,a.z);wrapper.rotation.y=a.angle*Math.PI/180;model.traverse(o=>{if(o instanceof THREE.Mesh){delete o.userData.surveyId;for(const m of Array.isArray(o.material)?o.material:[o.material]){m.opacity=a.opacity;m.transparent=a.opacity<1;m.depthWrite=a.opacity===1;m.needsUpdate=true}}});wrapper.add(model);group.add(wrapper)}catch(e){if(live)setOverlayStatus(a.name+': '+String(e))}})()}
     return()=>{live=false;root.remove(group);dispose(group)}
   },[spatial.overlays,archLevel,objects,originalView,blob])
   const downloadExport=(data:Blob,name:string)=>{const url=URL.createObjectURL(data);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -592,6 +585,7 @@ export default function Viewer({ blob, label }: Props) {
     if(!file.name.toLowerCase().endsWith('.glb')||file.size>30*1024*1024){setProductStatus('Choose a self-contained GLB under 30 MB');return}
     const id=selected.id
     try{
+      validateGlb(await file.arrayBuffer())
       const path=(await surveyPath(id)).replace(/\.json$/,'')+'/assets/'+crypto.randomUUID()+'.glb'
       const result=await supabase.storage.from(BUCKET).upload(path,file,{contentType:'model/gltf-binary'})
       if(result.error)throw result.error
@@ -607,14 +601,14 @@ export default function Viewer({ blob, label }: Props) {
     const meshes:THREE.Mesh[]=[]
     root.traverse(o=>{if(o instanceof THREE.Mesh&&o.userData.surveyId)meshes.push(o)})
     const hidden:THREE.Mesh[]=[]
-    const dispose=(o:THREE.Object3D)=>o.traverse(x=>{if(x instanceof THREE.Mesh){x.geometry.dispose();for(const m of Array.isArray(x.material)?x.material:[x.material])m.dispose()}})
+    const dispose=disposeScene
     for(const mesh of meshes){
       const p=records[mesh.userData.surveyId]?.productSpec
       if(!p?.replace||!validProduct(p)||!mesh.visible)continue
       const center=new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())
       root.worldToLocal(center)
       const place=(obj:THREE.Object3D)=>{if(!live){dispose(obj);return}obj.position.copy(center);obj.quaternion.copy(mesh.getWorldQuaternion(new THREE.Quaternion()).premultiply(root.getWorldQuaternion(new THREE.Quaternion()).invert()));group.add(obj);mesh.visible=false;hidden.push(mesh)}
-      if(p.asset){void(async()=>{try{const result=await supabase.storage.from(BUCKET).download(p.asset!);if(result.error)throw result.error;const gltf=await new GLTFLoader().parseAsync(await result.data.arrayBuffer(),'');const model=gltf.scene;const bounds=new THREE.Box3().setFromObject(model);const size=bounds.getSize(new THREE.Vector3());if(Math.min(size.x,size.y,size.z)<=0)throw Error('Invalid asset bounds');const wrapper=new THREE.Group();model.position.sub(bounds.getCenter(new THREE.Vector3()));wrapper.add(model);wrapper.scale.set(p.width/1000/size.x,p.height/1000/size.y,p.depth/1000/size.z);place(wrapper)}catch{if(live)place(proceduralProduct(p))}})()}
+      if(p.asset){void(async()=>{try{const result=await supabase.storage.from(BUCKET).download(p.asset!);if(result.error)throw result.error;const model=await parseScan(result.data);const bounds=new THREE.Box3().setFromObject(model);const size=bounds.getSize(new THREE.Vector3());if(![size.x,size.y,size.z].every(n=>Number.isFinite(n)&&n>0)){dispose(model);throw Error('Invalid asset bounds')}const wrapper=new THREE.Group();model.position.sub(bounds.getCenter(new THREE.Vector3()));wrapper.add(model);wrapper.scale.set(p.width/1000/size.x,p.height/1000/size.y,p.depth/1000/size.z);place(wrapper)}catch{if(live)place(proceduralProduct(p))}})()}
       else place(proceduralProduct(p))
     }
     return()=>{live=false;root.remove(group);dispose(group);hidden.forEach(m=>{m.visible=true})}
@@ -626,6 +620,7 @@ export default function Viewer({ blob, label }: Props) {
     if(survey.productSpec?.replace&&!validProduct(survey.productSpec)){setSurveyStatus('Enter valid product dimensions before replacing geometry.');return}
     setSurveyStatus('Saving…')
     try{
+      parseSurvey(survey)
       const path=await surveyPath(selected.id)
       const bucket=supabase.storage.from(BUCKET)
       const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})

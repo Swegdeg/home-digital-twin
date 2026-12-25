@@ -38,7 +38,7 @@ The Supabase **publishable** browser key is safe to embed in web code; it is not
 - Authenticated private storage upload/download
 - Three.js GLB viewer with orbit, pan, zoom, fullscreen and named ceiling/furniture toggles
 
-Next: floor-specific navigation, semantic object mapping, measurement annotation, editing, renovation variants, additional room scans and owner-managed media.
+Ongoing work follows ROADMAP.md and uses the existing scan. Additional scans are not required for development.
 
 ## Ongoing development
 

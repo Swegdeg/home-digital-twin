@@ -15,3 +15,6 @@
 - Export the active plan to standalone SVG with measurements and embedded styles, excluding unsaved drafts.
 - Added real-browser floor-plan regressions for desktop and mobile portrait/landscape, including disabled WebGL, drawing, navigation and undo/redo.
 - Prevented a slower earlier scan download from replacing the most recently selected scan or surfacing stale errors.
+- Validate component surveys, product specifications, corrections, manual geometry and room inspection checklists before use; preserve compatible legacy defaults and show malformed-record errors without rewriting stored files.
+- Enforced self-contained GLB validation for scan/product/overlay uploads and routed overlay/product loading through the shared safe parser and texture-aware disposal.
+- Deferred loading the modeling workspace until a model is opened; reduced initial JavaScript from ~1.23 MB to ~480 kB before gzip.
