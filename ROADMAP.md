@@ -14,7 +14,8 @@ Allowed statuses: Not started; In progress; Implemented; Tested; Blocked; Requir
 - Blocked: production Supabase policy inspection and cross-user live tests require authenticated project access.
 
 - Tested: primary SVG wall drawing, snap controls, private writes, failed-write retry, session architecture undo/redo and standalone SVG export (synthetic integration).
-- Requires user validation: real-browser/mobile drawing, GPU 2D/3D synchronization, live Storage UPDATE migration.
+- Tested: real Chrome desktop and emulated mobile portrait/landscape drawing, pan/zoom controls and architectural undo/redo with WebGL disabled.
+- Requires user validation: physical devices/Safari, GPU 2D/3D synchronization, private scan, live Storage UPDATE migration.
 
 ## Complete phased requirements
 

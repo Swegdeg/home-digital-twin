@@ -13,3 +13,4 @@
 - Draw walls directly in the main floor plan with previews, grid/endpoint/15-degree snapping, and private persistence.
 - Undo/redo successful architectural edits within the current session; failed saves retain drawings and history.
 - Export the active plan to standalone SVG with measurements and embedded styles, excluding unsaved drafts.
+- Added real-browser floor-plan regressions for desktop and mobile portrait/landscape, including disabled WebGL, drawing, navigation and undo/redo.

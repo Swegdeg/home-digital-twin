@@ -13,3 +13,7 @@ Fingerprint tests check legacy path compatibility, concurrent coalescing, scan i
 Actual GLTFLoader parsing is covered by tests/scan.test.ts using a generated, self-contained GLB triangle fixture (tests/fixtures.ts), in a Node environment without any DOM or renderer. Viewer integration mocks loader responses separately. Total: 29.
 
 32 tests pass. Additional integration workflows draw directly in the main plan with WebGL disabled, verify private paths/payloads, undo and redo persisted changes, remount and restore walls, and retry a failed write without adding history. SVG export tests parse the standalone XML and assert embedded styles/measurement content and exclusion of draft geometry. Real pointer capture, GPU synchronization, responsive layout and physical touch testing still require browser/device verification.
+
+## Browser regression suite
+
+Run npm run test:e2e after npx playwright install chromium. For installed desktop Chrome, set PLAYWRIGHT_CHANNEL=chrome. Playwright serves a synthetic-only Vite harness; production builds do not include its HTML entry. The harness supplies isolated in-memory test auth/storage adapters and a generated GLB. It never accesses private scans or Supabase records. Tests launch with WebGL disabled and cover plan load, zoom/fit, drawing, private-adapter saves and undo/redo. Desktop 1440x900, mobile portrait 390x664 (iPhone 13 emulation) and landscape 844x390 pass in installed Chrome. These are Chromium emulation, not Safari or physical iPhone tests. Browser checks now gate both development CI and production builds.

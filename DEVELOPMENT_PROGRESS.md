@@ -27,7 +27,7 @@ None applied. Existing JSON formats and paths preserved. Optional architecture.s
 See git log for exact commit IDs. Work is on a development branch. No deployment yet.
 
 ## Exact next task
-Publish the completed commits through the connected GitHub integration, inspect CI, and validate the primary plan drawing UI in a real browser with a synthetic harness. Then implement save-conflict detection and interrupted-save recovery, finish survey shape validation, and continue shared data architecture.
+Publish the browser regression milestone to PR #1, inspect CI and merge/deploy through the permitted workflow when all checks pass. Then implement remaining survey/added-geometry input validation and save-conflict/interrupted-save recovery, followed by shared architectural scene IDs and versioning.
 
 Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.
 
@@ -38,3 +38,8 @@ Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_st
 29 tests pass, including genuine self-contained synthetic GLB parsing with no WebGL renderer, malformed/external-resource rejection and resource disposal. CPU scan module: src/model/scan.ts. Local Git push is unavailable (no HTTPS credentials); connected GitHub integration has write access and can publish commits. Next: primary floor-plan drawing and architectural undo/redo.
 
 32 tests pass and production build/typecheck pass after primary-plan wall drawing, save-gated session undo/redo, failed-save retry and standalone SVG export. FloorPlan extracted to src/components/FloorPlan.tsx. Genuine GLB parser tests run without a renderer. Session history is bounded and not yet persisted version history. Current commits: 20d0d49, a32b4c6, 02fd6b7, 2e67f36, e274fcf plus current drawing milestone. Build retains the known large chunk warning.
+
+## Published status
+PR https://github.com/Swegdeg/home-digital-twin/pull/1 contains the six initial commits; push CI succeeded at deb3e1c6d25e3e0c07e84700347026736876a468. Local original commits remain on development/technical-foundation; connected GitHub publication recreated them with identical tree hashes, preserving each logical commit. Active local branch development/verified-foundation tracks origin/development/technical-foundation.
+
+Real Chrome browser checks pass in desktop, mobile portrait and landscape with WebGL disabled. No browser runtime exceptions occurred. Browser harness storage/auth are synthetic-only; production backend and physical device tests remain unverified. Unit/integration count: 32; browser scenarios: 3. Workflow gating now includes browser checks.
