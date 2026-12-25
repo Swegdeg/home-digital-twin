@@ -6,3 +6,4 @@
 - Suspended 3D rendering while using the floor plan or a hidden browser tab.
 - Added synthetic integration tests, dependency lockfile, architecture audit and complete development tracker.
 - Added shared wall/room geometry validation; malformed spatial records are rejected before rendering or saving.
+- Added an owner/allowlist-scoped Storage UPDATE policy and non-destructive migration instructions for repeated saves (not applied to production).

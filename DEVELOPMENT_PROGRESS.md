@@ -30,3 +30,5 @@ See git log for exact commit IDs. Work is on a development branch. No deployment
 Add the missing owner-scoped storage UPDATE policy and additive migration documentation. Then cache scan fingerprints per blob, implement schema validation and pending-save recovery for remaining survey records, and continue Phase 0 persistence integrity.
 
 Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.
+
+Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_storage_updates.sql. Live SQL execution and cross-user policy tests remain blocked by unavailable project access. See supabase/MIGRATIONS.md.
