@@ -1606,3 +1606,7 @@ Provide:
 
 ---
 
+
+## Latest release evidence
+
+PRs #1 and #2 are merged and deployed. GitHub Pages run 51735083273 passed unit, browser and build checks. Production entry index-CoaeChD4.js returned HTTP 200 in Chrome with no runtime errors and deferred modeling downloads on sign-in. Current totals: 48 unit/integration tests and six emulated browser scenarios. This does not mark Phase 0 or any complete later phase as finished. Next work is durable pending-write recovery and conflict-safe persistence.
