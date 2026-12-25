@@ -1,5 +1,5 @@
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
@@ -99,7 +99,7 @@ function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,resetToken}:{it
     const wheel=(e:WheelEvent)=>{e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1);zoomAt(Math.exp(-Math.max(-250,Math.min(250,delta))*.003),[e.clientX,e.clientY])}
     el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)
   },[])
-  const endPointer=(e:PointerEvent<SVGSVGElement>,cancel=false)=>{
+  const endPointer=(e:ReactPointerEvent<SVGSVGElement>,cancel=false)=>{
     if(!pointers.current.has(e.pointerId))return
     const g=gesture.current,hadMultiple=pointers.current.size>1
     pointers.current.delete(e.pointerId)
