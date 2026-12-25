@@ -1,3 +1,4 @@
+import {emptyProduct,validProduct,defaultCorrection,blank,parseSurvey,parseAdded,parseRoomChecks,type ProductSpec,type Survey,type Added} from './model/survey'
 import {serializeFloorPlan} from './model/planExport'
 import FloorPlan from './components/FloorPlan'
 import {parseScan,initializeScan,disposeScene} from './model/scan'
@@ -12,9 +13,6 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
-type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
-const emptyProduct=():ProductSpec=>({brand:'',model:'',kind:'Refrigerator',source:'',width:0,height:0,depth:0,clearance:0,color:'#aab1b8',replace:false})
-const validProduct=(p:ProductSpec)=>[p.width,p.height,p.depth].every(n=>Number.isFinite(n)&&n>0&&n<=10000)&&Number.isFinite(p.clearance)&&p.clearance>=0&&p.clearance<=10000
 function proceduralProduct(p:ProductSpec){
   const g=new THREE.Group(),w=p.width/1000,h=p.height/1000,d=p.depth/1000
   const body=new THREE.MeshStandardMaterial({color:p.color,metalness:.35,roughness:.45})
@@ -28,15 +26,10 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
-type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
-type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
-const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
-type Survey = {wallLink?:{wallId:string;face:'a'|'b'};proposedPaint?:PaintAssignment;productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 const classify = (name:string) => {
   const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
   return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
 }
-const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
 
 export default function Viewer({ blob, label }: Props) {
@@ -317,8 +310,8 @@ export default function Viewer({ blob, label }: Props) {
           if(data?.some(x=>x.name===filename)){
             const result=await supabase.storage.from(BUCKET).download(path)
             if(result.error)throw result.error
-            const record=JSON.parse(await result.data.text())
-            if(active)setSurvey({...blank(),category:classify(selected.name),...record})
+            const record=parseSurvey(JSON.parse(await result.data.text()),classify(selected.name))
+            if(active)setSurvey(record)
           }
           if(active)setSurveyReady(true)
         }catch(e){if(active)setSurveyStatus('Could not load survey: '+(e instanceof Error?e.message:String(e)))}
@@ -346,7 +339,7 @@ export default function Viewer({ blob, label }: Props) {
           const batch=await Promise.all(files.slice(i,i+8).map(async file=>{
             const result=await bucket.download(folder+'/'+file.name)
             if(result.error)throw result.error
-            return [file.name.slice(0,-5),JSON.parse(await result.data.text())] as [string,Survey]
+            return [file.name.slice(0,-5),parseSurvey(JSON.parse(await result.data.text()))] as [string,Survey]
           }))
           entries.push(...batch)
         }
@@ -401,7 +394,7 @@ export default function Viewer({ blob, label }: Props) {
         if(result.data.some(x=>x.name==='added-geometry.json')){
           const d=await bucket.download(path)
           if(d.error)throw d.error
-          if(live)setAdded(JSON.parse(await d.data.text()))
+          if(live)setAdded(parseAdded(JSON.parse(await d.data.text())))
         }
         if(live)setAddedReady(true)
       }catch(e){if(live)setAddedStatus('Load failed: '+String(e))}
@@ -428,6 +421,7 @@ export default function Viewer({ blob, label }: Props) {
     if(!addedReady)return
     setAddedReady(false);setAddedStatus('Saving…')
     try{
+      parseAdded(next)
       const path=await surveyPath('added-geometry')
       const result=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
       if(result.error)throw result.error
@@ -451,7 +445,7 @@ export default function Viewer({ blob, label }: Props) {
       if(list.error)throw list.error
       if(list.data.some(x=>x.name==='room-verification.json')){
         const d=await bucket.download(path);if(d.error)throw d.error
-        const value=JSON.parse(await d.data.text())
+        const value=parseRoomChecks(JSON.parse(await d.data.text()))
         if(live)setRoomChecks(value)
       }
       if(live){setReviewReady(true);setReviewStatus('')}
@@ -626,6 +620,7 @@ export default function Viewer({ blob, label }: Props) {
     if(survey.productSpec?.replace&&!validProduct(survey.productSpec)){setSurveyStatus('Enter valid product dimensions before replacing geometry.');return}
     setSurveyStatus('Saving…')
     try{
+      parseSurvey(survey)
       const path=await surveyPath(selected.id)
       const bucket=supabase.storage.from(BUCKET)
       const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})

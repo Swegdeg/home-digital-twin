@@ -1,47 +1,42 @@
 # Development progress
 
-## Current phase and task
-Phase 0: technical foundation, renderer independence, shared geometry and validated persistence.
+## Current phase
+Phase 0 technical reliability/shared data architecture; initial Phase 3 primary-plan editing workflow also implemented. The full multi-phase specification remains unfinished. Resume autonomously from the exact next task.
 
-## Completed this session
-- Cloned existing history into the initially empty workspace; preserved deployment/auth/storage design.
-- Audited App, Viewer, paint catalog, SQL policies and deployment workflow.
-- Added dependency lockfile and Vitest/Testing Library synthetic integration infrastructure.
-- Fixed WebGL construction failure aborting GLB loading; plan geometry and selection remain usable.
-- Added graphics retry/context-loss feedback and context-restored recovery.
-- Paused animation and draw calls while floor plan is active or document is hidden.
-- Recorded complete supplied specification and phased tracker.
+## Current task
+Finish publishing the survey/manual-geometry validation milestone, verify CI and deployment, then continue persistence integrity.
 
-## Tests
-23 tests pass, including 3 synthetic viewer integration tests: WebGL-disabled selection, 3D retry/hidden rendering, context loss/restoration. TypeScript and production build pass. Existing JS chunk-size warning remains (~1.22 MB before gzip). No real-device/private-scan testing performed.
+## Completed and tested
+- Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
+- Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
+- Established locked dependencies, 47 unit/integration tests, and 3 real Chrome browser scenarios.
+- GLB parsing works without WebGL; floor plan selection and property tools remain available.
+- Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
+- Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
+- Extracted shared wall/room geometry and validation; covered synthetic cabinet half-wall and malformed geometry.
+- Primary-plan wall drawing with preview/grid/endpoint/angle snapping; private writes; successful-save undo/redo; failed-write draft recovery; save/reload regression.
+- Standalone active-plan SVG export with computed styles/measurements and no draft geometry.
+- Cached blob fingerprints without changing existing private record paths.
+- Prevented out-of-order model downloads from replacing newer selected scans.
+- Prepared owner-scoped Storage UPDATE policy and additive migration instructions, not applied to any backend.
+- Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
 
-## Known defects / blockers
-- Supabase setup lacks UPDATE policy required by upsert; fix script and provide additive migration next. Live configuration not accessible.
-- Broad invalid record validation and shared geometry extraction remain unfinished.
-- Private scan, production SQL and physical devices cannot be verified from repository alone.
+## Validation results
+47 Vitest tests pass. TypeScript and production build pass. Three Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Known large JS chunk warning remains (~1.23 MB before gzip).
 
-## Migrations
-None applied. Existing JSON formats and paths preserved. Optional architecture.sql remains unapplied.
+## Published commits and deployment
+PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206 after push and PR CI passed. GitHub Pages deployment run 51734262313 is being verified.
 
-## Commits and deployment
-See git log for exact commit IDs. Work is on a development branch. No deployment yet.
+Published logical commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, deb3e1c6, 5fb11a78, afe21687. Local original equivalents remain on development/technical-foundation. Local Git lacks HTTPS push credentials, so connected GitHub tools publish matching Git trees and logical commits; fetch/rebase aligns the active local development branch to remote equivalents. No history was force-pushed.
+
+## Blockers and limitations
+- Live Supabase administrative access is unavailable. Review/apply the additive UPDATE policy in a non-production project and run owner/non-owner/anonymous tests before production use. See supabase/MIGRATIONS.md.
+- Undo/redo is bounded to 50 successful architectural changes per mounted viewer; it is not persisted version history.
+- Conflict detection, automatic saving, interrupted-save recovery, complete schema versioning, durable unified scene IDs, design variants and renovation management remain unfinished.
+- Original uploads and private records remain unchanged except explicit user saves. No private property data or scans are committed.
+- Original scan identifiers and JSON paths remain compatible. No database migrations were executed.
+- Product/overlay import paths still need the same self-contained GLB checks as the primary scan.
+- Safari/Firefox/LibreWolf and physical-device validation remain outstanding.
 
 ## Exact next task
-Publish the browser regression milestone to PR #1, inspect CI and merge/deploy through the permitted workflow when all checks pass. Then implement remaining survey/added-geometry input validation and save-conflict/interrupted-save recovery, followed by shared architectural scene IDs and versioning.
-
-Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.
-
-Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_storage_updates.sql. Live SQL execution and cross-user policy tests remain blocked by unavailable project access. See supabase/MIGRATIONS.md.
-
-25 automated tests pass; fingerprint caching coalesces concurrent calls and retries failures without changing existing paths. Build/typecheck pass. Next: separate CPU GLB parsing from viewer lifecycle and test a genuine synthetic GLB; add primary-floor-plan wall drawing and reversible architecture history. SQL repair commit follows geometry commit a32b4c6.
-
-29 tests pass, including genuine self-contained synthetic GLB parsing with no WebGL renderer, malformed/external-resource rejection and resource disposal. CPU scan module: src/model/scan.ts. Local Git push is unavailable (no HTTPS credentials); connected GitHub integration has write access and can publish commits. Next: primary floor-plan drawing and architectural undo/redo.
-
-32 tests pass and production build/typecheck pass after primary-plan wall drawing, save-gated session undo/redo, failed-save retry and standalone SVG export. FloorPlan extracted to src/components/FloorPlan.tsx. Genuine GLB parser tests run without a renderer. Session history is bounded and not yet persisted version history. Current commits: 20d0d49, a32b4c6, 02fd6b7, 2e67f36, e274fcf plus current drawing milestone. Build retains the known large chunk warning.
-
-## Published status
-PR https://github.com/Swegdeg/home-digital-twin/pull/1 contains the six initial commits; push CI succeeded at deb3e1c6d25e3e0c07e84700347026736876a468. Local original commits remain on development/technical-foundation; connected GitHub publication recreated them with identical tree hashes, preserving each logical commit. Active local branch development/verified-foundation tracks origin/development/technical-foundation.
-
-Real Chrome browser checks pass in desktop, mobile portrait and landscape with WebGL disabled. No browser runtime exceptions occurred. Browser harness storage/auth are synthetic-only; production backend and physical device tests remain unverified. Unit/integration count: 32; browser scenarios: 3. Workflow gating now includes browser checks.
-
-Found and fixed an existing model-load race: if scan A finishes after newly selected scan B, A is now ignored. Auth user changes also invalidate pending download generations. Two regression tests cover stale successes and errors. Current unit/integration total: 34. Browser scenarios: 3. PR browser CI at 5fb11a7 succeeded. Next: publish this final reliability repair, inspect checks, merge and verify Pages; continue survey validation and save recovery.
+Verify the current GitHub Pages deployment, publish this survey validation milestone on development/record-validation with its tests, and review CI. Then route product/overlay GLB imports through the shared validator/disposal path; implement durable pending-write recovery and conflict-safe persistence, preserving existing records. Continue Phase 0 unified data architecture before expanding design variants.
