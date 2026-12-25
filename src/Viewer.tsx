@@ -302,7 +302,10 @@ export default function Viewer({ blob, label }: Props) {
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
   const [mode, setMode] = useState<'overhead' | 'angled'>('overhead')
+  const [graphicsError, setGraphicsError] = useState('')
+  const [graphicsAttempt, setGraphicsAttempt] = useState(0)
   const fitRef = useRef<(() => void) | null>(null)
+  const wakeRenderRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     const host = container.current
     if (!host) return
@@ -313,13 +316,23 @@ export default function Viewer({ blob, label }: Props) {
     const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 10000)
     camera.position.set(6, 6, 8)
     cameraRef.current = camera
-    let renderer:THREE.WebGLRenderer
+    setGraphicsError('')
+    setObjects(0)
+    let renderer:THREE.WebGLRenderer | undefined
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }) }
-    catch(e) { setError('Unable to initialize WebGL. Check browser hardware acceleration and WebGL settings. '+String(e)); return }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    host.appendChild(renderer.domElement)
-    const controls = new OrbitControls(camera, renderer.domElement)
+    catch { setGraphicsError('3D graphics are unavailable. The floor plan and property tools remain available.') }
+    const canvas = renderer?.domElement ?? document.createElement('canvas')
+    if(renderer){
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.outputColorSpace = THREE.SRGBColorSpace
+      host.appendChild(canvas)
+    }
+    const contextLost = (event: Event) => {
+      event.preventDefault()
+      setGraphicsError('3D graphics were interrupted. Your stored scan is unchanged. Use the floor plan or retry 3D.')
+    }
+    canvas.addEventListener('webglcontextlost', contextLost)
+    const controls = new OrbitControls(camera, canvas)
     controls.enableDamping = true
     controls.dampingFactor = .06
     controlsRef.current = controls
@@ -359,7 +372,7 @@ export default function Viewer({ blob, label }: Props) {
     const pointerDown = (e: PointerEvent) => { down = {x:e.clientX,y:e.clientY} }
     const pointerUp = (e: PointerEvent) => {
       if (!e.isPrimary || Math.hypot(e.clientX-down.x,e.clientY-down.y)>8 || !modelRef.current) return
-      const rect = renderer.domElement.getBoundingClientRect()
+      const rect = canvas.getBoundingClientRect()
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1),camera)
       if(measureMode.current){const h=ray.intersectObject(modelRef.current,true).find(h=>{let o:THREE.Object3D|null=h.object;while(o){if(!o.visible)return false;o=o.parent}return h.object instanceof THREE.Mesh});if(h)setMeasurePoints(old=>old.length===1?[...old,h.point.toArray()]:[h.point.toArray()]);return}
@@ -380,20 +393,33 @@ export default function Viewer({ blob, label }: Props) {
       const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
       if ('color' in mat && mat.color instanceof THREE.Color) setColor('#'+mat.color.getHexString())
     }
-    renderer.domElement.addEventListener('pointerdown',pointerDown)
-    renderer.domElement.addEventListener('pointerup',pointerUp)
+    canvas.addEventListener('pointerdown',pointerDown)
+    canvas.addEventListener('pointerup',pointerUp)
     setSelected(null)
     selectedRef.current = null
     let raf = 0
-    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; fit() }
+    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer?.setSize(w, h, false); canvas.style.width = '100%'; canvas.style.height = '100%'; fit() }
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
-    const render = () => { raf = requestAnimationFrame(render); controls.update(); outline.visible=!!selectedRef.current && selectedRef.current.visible;if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current); renderer.render(scene, camera) }
-    render()
+    const render = () => {
+      raf = 0
+      if(disposed || !renderer || modeRef.current==='overhead' || document.hidden || renderer.getContext().isContextLost())return
+      controls.update()
+      outline.visible=!!selectedRef.current && selectedRef.current.visible
+      if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current)
+      renderer.render(scene, camera)
+      raf = requestAnimationFrame(render)
+    }
+    const wake = () => { if(!raf)render() }
+    const contextRestored = () => {setGraphicsError('');wake()}
+    wakeRenderRef.current = wake
+    document.addEventListener('visibilitychange',wake)
+    canvas.addEventListener('webglcontextrestored',contextRestored)
+    wake()
     const url = URL.createObjectURL(blob)
     new GLTFLoader().load(url, gltf => {
-      if (disposed) return
+      if (disposed) { gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose())}}); return }
       const root = gltf.scene
       modelRef.current = root
       let count = 0
@@ -406,16 +432,20 @@ export default function Viewer({ blob, label }: Props) {
     return () => {
       disposed = true
       fitRef.current = null
-      renderer.domElement.removeEventListener('pointerdown',pointerDown)
-      renderer.domElement.removeEventListener('pointerup',pointerUp)
+      wakeRenderRef.current = null
+      document.removeEventListener('visibilitychange',wake)
+      canvas.removeEventListener('webglcontextrestored',contextRestored)
+      canvas.removeEventListener('pointerdown',pointerDown)
+      canvas.removeEventListener('pointerup',pointerUp)
+      canvas.removeEventListener('webglcontextlost',contextLost)
       selectedRef.current = null
       URL.revokeObjectURL(url)
       cancelAnimationFrame(raf)
       observer.disconnect()
       controls.dispose()
       outline.geometry.dispose();outline.material.dispose()
-      renderer.dispose()
-      if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement)
+      renderer?.dispose()
+      if (host.contains(canvas)) host.removeChild(canvas)
       modelRef.current?.traverse(o => {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose()
@@ -425,7 +455,7 @@ export default function Viewer({ blob, label }: Props) {
       })
       modelRef.current = null
     }
-  }, [blob])
+  }, [blob, graphicsAttempt])
   useEffect(() => {
     modelRef.current?.traverse(obj => {
       const name = obj.name.toLowerCase()
@@ -791,7 +821,7 @@ export default function Viewer({ blob, label }: Props) {
     root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const id=String(o.userData.surveyId),name=o.name||o.parent?.name||id,kind=records[id]?.category||classify(name)||classify(o.parent?.name||'');if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[id]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}if(pts.every(p=>p.every(Number.isFinite)))planItems.push({id,name,kind,points:pts})})
   }
   const planWalls=walls.filter(w=>w.level===archLevel),planRooms=spatial.rooms.filter(r=>r.level===archLevel)
-  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.()}
+  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.();wakeRenderRef.current?.()}
   useEffect(()=>{let live=true;void loadPaintCatalog().then(rows=>{if(live){setCatalog(rows);setCatalogStatus(rows.length+' cached colors')}}).catch(e=>{if(live)setCatalogStatus(String(e))});return()=>{live=false}},[])
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -1004,7 +1034,8 @@ export default function Viewer({ blob, label }: Props) {
       {added.map(item=><div key={item.id} style={{padding:'8px 0'}}>{item.name} · {item.size.join(' × ')}<button disabled={!addedReady} onClick={()=>{setEditingId(item.id);setNewName(item.name);setNewSize([...item.size]);setNewPosition([...item.position]);setNewRotation(item.rotation||0)}}>Edit</button><button disabled={!addedReady} onClick={()=>{if(window.confirm('Remove this manual component?'))void persistAdded(added.filter(x=>x.id!==item.id))}}>Remove</button></div>)}
       </details>
     </div></section></div>
-    {error && <p className="view-error">{error}</p>}
+    {graphicsError && <div role="status" style={{padding:12}}><p>{graphicsError}</p><button type="button" onClick={()=>changeMode('overhead')}>Open floor plan</button> <button type="button" onClick={()=>setGraphicsAttempt(v=>v+1)}>Retry 3D</button></div>}
+    {error && <p className="view-error" role="alert">{error}</p>}
     <div className="viewer-bottom">{mode==='angled'?<><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></>:<span className="hint"><Move size={14}/> Drag to pan · Scroll / pinch to zoom · Arrow keys / WASD · + / − · 0 to fit</span>}</div>
   </section>
 }

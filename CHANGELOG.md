@@ -1,0 +1,7 @@
+# Changelog
+
+## Unreleased
+- Floor plans and scan inspection remain available when WebGL cannot initialize.
+- Added in-app 3D retry and graphics context-loss/restoration feedback.
+- Suspended 3D rendering while using the floor plan or a hidden browser tab.
+- Added synthetic integration tests, dependency lockfile, architecture audit and complete development tracker.
