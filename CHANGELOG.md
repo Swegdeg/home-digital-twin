@@ -7,3 +7,5 @@
 - Added synthetic integration tests, dependency lockfile, architecture audit and complete development tracker.
 - Added shared wall/room geometry validation; malformed spatial records are rejected before rendering or saving.
 - Added an owner/allowlist-scoped Storage UPDATE policy and non-destructive migration instructions for repeated saves (not applied to production).
+- Reused scan fingerprints across survey operations to avoid repeatedly reading and hashing large scans.
+- Added test/build checks for development branches and pull requests.

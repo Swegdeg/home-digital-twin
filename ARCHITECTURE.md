@@ -17,3 +17,5 @@ Security audit: setup.sql restricts SELECT/INSERT/DELETE to allowed users and ma
 Known debt: repeated file hashing and auth calls; malformed JSON shape validation is incomplete; large eager JS bundle; monolithic components; no design versioning; names as level/room relationships; legacy mesh IDs; no automated real-browser/device or authenticated integration suite. Tests mock storage and renderer; they do not certify backend policy enforcement or actual GLB rendering.
 
 Shared architectural types, polygon calculations and wall/opening/spatial validators now live in src/model/architecture.ts. Viewer consumes this shared module for SVG, Three geometry and save/load boundaries. Malformed spatial files keep the editor unavailable and report an error; no automatic rewrite or destructive repair occurs. Legacy JSON retains its optional fields.
+
+Derived scan fingerprints are cached in a WeakMap keyed by Blob identity. Concurrent readers share one promise; failures evict entries for retry. No file bytes are persisted locally. CI validates branch pushes/PRs; deployment remains main-only.

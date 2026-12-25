@@ -1,3 +1,4 @@
+import {scanFingerprint} from './persistence/scanFingerprint'
 import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type RoomRegion,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -464,8 +465,7 @@ export default function Viewer({ blob, label }: Props) {
   const surveyPath = async (id:string) => {
     const {data,error} = await supabase.auth.getUser()
     if(error || !data.user) throw new Error('Sign in again')
-    const hash = await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
-    const fingerprint = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+    const fingerprint = await scanFingerprint(blob)
     return data.user.id+'/surveys/'+fingerprint+'/'+id+'.json'
   }
   useEffect(()=>{

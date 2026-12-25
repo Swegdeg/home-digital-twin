@@ -32,3 +32,5 @@ Add the missing owner-scoped storage UPDATE policy and additive migration docume
 Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.
 
 Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_storage_updates.sql. Live SQL execution and cross-user policy tests remain blocked by unavailable project access. See supabase/MIGRATIONS.md.
+
+25 automated tests pass; fingerprint caching coalesces concurrent calls and retries failures without changing existing paths. Build/typecheck pass. Next: separate CPU GLB parsing from viewer lifecycle and test a genuine synthetic GLB; add primary-floor-plan wall drawing and reversible architecture history. SQL repair commit follows geometry commit a32b4c6.

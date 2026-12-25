@@ -7,3 +7,5 @@ Required manual regressions: authorized login; reject unapproved users; load exi
 Verify all persistence on synthetic/non-production records first. Test repeated upserts, denied anonymous/cross-user reads/writes, malformed JSON, interrupted saves, proposal isolation and cross-device reload as corresponding systems are implemented. Never substitute browser-emulation claims for physical-device testing. UI accessibility and mobile layout have not yet been verified this session.
 
 Geometry tests cover synthetic cabinet pass-through half-walls, rotated lengths, areas/perimeters, overlapping and out-of-bounds openings, malformed data and duplicate IDs. 23 tests currently pass.
+
+Fingerprint tests check legacy path compatibility, concurrent coalescing, scan isolation, and transient read retries. Current automated total: 25.
