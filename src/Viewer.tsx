@@ -155,7 +155,9 @@ export default function Viewer({ blob, label }: Props) {
     const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 10000)
     camera.position.set(6, 6, 8)
     cameraRef.current = camera
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    let renderer:THREE.WebGLRenderer
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }) }
+    catch(e) { setError('Unable to initialize WebGL. Check browser hardware acceleration and WebGL settings. '+String(e)); return }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace
     host.appendChild(renderer.domElement)
