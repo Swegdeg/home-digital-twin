@@ -1,13 +1,15 @@
+import {serializeFloorPlan} from './model/planExport'
+import FloorPlan from './components/FloorPlan'
 import {parseScan,initializeScan,disposeScene} from './model/scan'
 import {scanFingerprint} from './persistence/scanFingerprint'
-import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type RoomRegion,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
+import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Move, Maximize2, RotateCcw, Ruler } from 'lucide-react'
+import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
 type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
@@ -37,163 +39,6 @@ const classify = (name:string) => {
 const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
 
-type PlanPoint=[number,number]
-type PlanItem={id:string;name:string;kind:string;points:PlanPoint[]}
-type PlanCamera={zoom:number;x:number;y:number}
-type PlanDimension={id:string;a:PlanPoint;b:PlanPoint;offset:number;approx?:boolean}
-const planDistance=(a:PlanPoint,b:PlanPoint)=>Math.hypot(b[0]-a[0],b[1]-a[1])
-const planFeet=(m:number)=>{const inches=Math.round(m*39.37007874);return Math.floor(inches/12)+"′ "+inches%12+"″"}
-function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,resetToken}:{items:PlanItem[];walls:ArchWall[];rooms:RoomRegion[];selectedId?:string;onSelect:(id:string)=>void;onWall:(wall:ArchWall)=>void;resetToken:number}){
-  const svgRef=useRef<SVGSVGElement>(null)
-  const [camera,setCamera]=useState<PlanCamera>({zoom:1,x:0,y:0})
-  const cameraRef=useRef(camera)
-  const [size,setSize]=useState({width:640,height:480})
-  const [measurements,setMeasurements]=useState(true)
-  const [furniture,setFurniture]=useState(false)
-  const [dragging,setDragging]=useState(false)
-  const pointers=useRef(new Map<number,PlanPoint>())
-  const gesture=useRef<{start:PlanPoint;target:string|null;wall:boolean;moved:boolean}|null>(null)
-  const update=(next:PlanCamera)=>{cameraRef.current=next;setCamera(next)}
-  const fit=()=>update({zoom:1,x:0,y:0})
-  useEffect(()=>{fit()},[resetToken])
-  useEffect(()=>{
-    const el=svgRef.current;if(!el)return
-    const observer=new ResizeObserver(()=>{const r=el.getBoundingClientRect();setSize({width:Math.max(1,r.width),height:Math.max(1,r.height)})})
-    observer.observe(el);return()=>observer.disconnect()
-  },[])
-  const visible=items.filter(p=>p.kind==='Floor'||furniture||['Wall','Door','Window'].includes(p.kind))
-  const points=[...visible.flatMap(p=>p.points),...walls.flatMap(w=>[[w.x,w.z],[w.endX,w.endZ]] as PlanPoint[]),...rooms.flatMap(r=>r.points)].filter(p=>p.every(Number.isFinite))
-  const minX=points.length?Math.min(...points.map(p=>p[0])):0,maxX=points.length?Math.max(...points.map(p=>p[0])):1
-  const minY=points.length?Math.min(...points.map(p=>p[1])):0,maxY=points.length?Math.max(...points.map(p=>p[1])):1
-  const baseW=Math.max(1,maxX-minX)+2,baseH=Math.max(1,maxY-minY)+2
-  const center:PlanPoint=[(minX+maxX)/2,(minY+maxY)/2]
-  const boundsRef=useRef({baseW,baseH})
-  boundsRef.current={baseW,baseH}
-  const scaleAt=(c:PlanCamera)=>{const r=svgRef.current?.getBoundingClientRect();const b=boundsRef.current;return Math.max(.00001,Math.min((r?.width||1)/b.baseW,(r?.height||1)/b.baseH)*c.zoom)}
-  const zoomAt=(factor:number,at?:PlanPoint,from?:PlanPoint)=>{
-    const c=cameraRef.current,r=svgRef.current?.getBoundingClientRect();if(!r)return
-    const zoom=Math.max(.35,Math.min(12,c.zoom*factor))
-    const old=from||at||[r.left+r.width/2,r.top+r.height/2],next=at||old
-    const mid:PlanPoint=[r.left+r.width/2,r.top+r.height/2]
-    const s=scaleAt(c),ns=s*zoom/c.zoom
-    update({zoom,x:c.x+(old[0]-mid[0])/s-(next[0]-mid[0])/ns,y:c.y+(old[1]-mid[1])/s-(next[1]-mid[1])/ns})
-  }
-  const pan=(dx:number,dy:number)=>{const c=cameraRef.current,s=scaleAt(c);update({...c,x:c.x-dx/s,y:c.y-dy/s})}
-  useEffect(()=>{
-    const el=svgRef.current;if(!el)return
-    const wheel=(e:WheelEvent)=>{e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1);zoomAt(Math.exp(-Math.max(-250,Math.min(250,delta))*.003),[e.clientX,e.clientY])}
-    el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)
-  },[])
-  const endPointer=(e:ReactPointerEvent<SVGSVGElement>,cancel=false)=>{
-    if(!pointers.current.has(e.pointerId))return
-    const g=gesture.current,hadMultiple=pointers.current.size>1
-    pointers.current.delete(e.pointerId)
-    if(!cancel&&!hadMultiple&&!pointers.current.size&&g&&!g.moved&&g.target){
-      if(g.wall){const w=walls.find(w=>w.id===g.target);if(w)onWall(w)}else onSelect(g.target)
-    }
-    if(!pointers.current.size){gesture.current=null;setDragging(false)}
-    else if(g)g.moved=true
-    if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)
-  }
-  const w=baseW/camera.zoom,h=baseH/camera.zoom
-  const left=center[0]+camera.x-w/2,top=center[1]+camera.y-h/2
-  const scale=Math.max(.00001,Math.min(size.width/w,size.height/h))
-  const font=Math.min(.65,Math.max(.045,12/scale))
-  const dimensions:PlanDimension[]=[]
-  if(points.length){
-    dimensions.push({id:'overall-x',a:[minX,minY],b:[maxX,minY],offset:-.65,approx:items.length>0},{id:'overall-y',a:[maxX,minY],b:[maxX,maxY],offset:-.65,approx:items.length>0})
-  }
-  for(const wall of walls) {
-    const a:PlanPoint=[wall.x,wall.z],b:PlanPoint=[wall.endX,wall.endZ],l=planDistance(a,b)
-    if(l<.001)continue
-    dimensions.push({id:'wall-'+wall.id,a,b,offset:Math.max(.18,wall.thickness/2+.12)})
-    for(const o of wall.openings){const dx=(b[0]-a[0])/l,dy=(b[1]-a[1])/l;dimensions.push({id:'opening-'+wall.id+'-'+o.id,a:[a[0]+dx*o.offset,a[1]+dy*o.offset],b:[a[0]+dx*(o.offset+o.width),a[1]+dy*(o.offset+o.width)],offset:-Math.max(.18,wall.thickness/2+.12)})}
-  }
-  for(const p of visible){
-    if(!['Wall','Door','Window'].includes(p.kind)||p.points.length<4)continue
-    const edges=p.points.map((a,i)=>({a,b:p.points[(i+1)%p.points.length]})).sort((s,t)=>planDistance(t.a,t.b)-planDistance(s.a,s.b))
-    const edge=edges[0];if(planDistance(edge.a,edge.b)<.12)continue
-    dimensions.push({id:'scan-'+p.id,...edge,offset:.14,approx:true})
-  }
-  const occupied:{x:number;y:number;w:number;h:number}[]=[]
-  const dimensionMarks=measurements?dimensions.flatMap(d=>{
-    const l=planDistance(d.a,d.b);if(l<.001||!Number.isFinite(l))return []
-    const nx=-(d.b[1]-d.a[1])/l,ny=(d.b[0]-d.a[0])/l
-    const a:PlanPoint=[d.a[0]+nx*d.offset,d.a[1]+ny*d.offset],b:PlanPoint=[d.b[0]+nx*d.offset,d.b[1]+ny*d.offset]
-    const label=(d.approx?'~':'')+planFeet(l),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2
-    const box={x,y,w:font*(label.length*.62+1),h:font*1.45}
-    if(x<left||x>left+w||y<top||y>top+h||l*scale<24||occupied.some(o=>Math.abs(o.x-x)<(o.w+box.w)/2&&Math.abs(o.y-y)<(o.h+box.h)/2))return []
-    occupied.push(box)
-    const tick=4/scale,dir=d.offset<0?-1:1
-    return [<g key={d.id} className="plan-dimension">
-      <line x1={d.a[0]} y1={d.a[1]} x2={a[0]+nx*tick*dir} y2={a[1]+ny*tick*dir}/>
-      <line x1={d.b[0]} y1={d.b[1]} x2={b[0]+nx*tick*dir} y2={b[1]+ny*tick*dir}/>
-      <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]}/>
-      {[a,b].map((p,i)=><line key={i} x1={p[0]-tick*(nx-ny)*.65} y1={p[1]-tick*(ny+nx)*.65} x2={p[0]+tick*(nx-ny)*.65} y2={p[1]+tick*(ny+nx)*.65}/>)}
-      <text x={x} y={y} fontSize={font*.9} textAnchor="middle" dominantBaseline="central">{label}</text>
-    </g>]
-  }):[]
-  const poly=(p:PlanPoint[])=>p.map(q=>q.join(',')).join(' ')
-  const gridStep=scale>150?.25:scale>65?.5:scale>25?1:scale>10?2:5
-  const scaleMeters=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50,100].reduce((best,m)=>Math.abs(m*scale-65)<Math.abs(best*scale-65)?m:best,.01)
-  return <div className="floor-plan">
-    <div className="plan-toolbar">
-      <div className="plan-glass plan-nav" aria-label="Plan navigation">
-        <button type="button" onClick={()=>zoomAt(1/1.25)} aria-label="Zoom out" title="Zoom out (−)">−</button>
-        <span className="plan-percent">{Math.round(camera.zoom*100)}%</span>
-        <button type="button" onClick={()=>zoomAt(1.25)} aria-label="Zoom in" title="Zoom in (+)">+</button>
-        <button type="button" onClick={fit} title="Fit plan (0)">Fit</button>
-      </div>
-      <div className="plan-glass plan-options">
-        <button type="button" aria-pressed={measurements} onClick={()=>setMeasurements(v=>!v)} title="Toggle measurements (M)"><Ruler size={16}/> Measurements</button>
-        <button type="button" aria-pressed={furniture} onClick={()=>setFurniture(v=>!v)}>Furniture</button>
-      </div>
-    </div>
-    <svg ref={svgRef} tabIndex={0} role="group" aria-label="Interactive floor plan. Drag to pan; scroll or pinch to zoom. Arrow keys or WASD pan, plus and minus zoom, zero fits, M toggles measurements." className={'plan-drawing'+(dragging?' dragging':'')} viewBox={[left,top,w,h].join(' ')}
-      onContextMenu={e=>e.preventDefault()}
-      onPointerDown={e=>{
-        if(e.pointerType==='mouse'&&![0,1,2].includes(e.button))return
-        const p:PlanPoint=[e.clientX,e.clientY],target=(e.target as Element).closest('[data-plan-id]')
-        if(!pointers.current.size){gesture.current={start:p,target:e.button===0?target?.getAttribute('data-plan-id')||null:null,wall:target?.getAttribute('data-plan-wall')==='true',moved:false};e.currentTarget.focus({preventScroll:true})}
-        else if(gesture.current)gesture.current.moved=true
-        pointers.current.set(e.pointerId,p);e.currentTarget.setPointerCapture(e.pointerId);setDragging(true)
-      }}
-      onPointerMove={e=>{
-        const before=pointers.current.get(e.pointerId);if(!before)return
-        const next:PlanPoint=[e.clientX,e.clientY],other=[...pointers.current.entries()].find(([id])=>id!==e.pointerId)?.[1]
-        pointers.current.set(e.pointerId,next)
-        const g=gesture.current;if(g&&planDistance(g.start,next)>5)g.moved=true
-        if(other){const beforeDistance=planDistance(before,other),nextDistance=planDistance(next,other);if(beforeDistance>1&&nextDistance>1)zoomAt(nextDistance/beforeDistance,[(next[0]+other[0])/2,(next[1]+other[1])/2],[(before[0]+other[0])/2,(before[1]+other[1])/2])}
-        else if(g?.moved)pan(next[0]-before[0],next[1]-before[1])
-      }}
-      onPointerUp={e=>endPointer(e)} onPointerCancel={e=>endPointer(e,true)} onLostPointerCapture={e=>endPointer(e,true)}
-      onKeyDown={e=>{
-        const key=e.key.toLowerCase(),step=e.shiftKey?100:35
-        if(['arrowleft','a'].includes(key))pan(step,0)
-        else if(['arrowright','d'].includes(key))pan(-step,0)
-        else if(['arrowup','w'].includes(key))pan(0,step)
-        else if(['arrowdown','s'].includes(key))pan(0,-step)
-        else if(['+','='].includes(key))zoomAt(1.25)
-        else if(['-','_'].includes(key))zoomAt(1/1.25)
-        else if(['0','home'].includes(key))fit()
-        else if(key==='m'&&!e.repeat)setMeasurements(v=>!v)
-        else return
-        e.preventDefault()
-      }}>
-      <defs><pattern id="floorplan-grid" width={gridStep} height={gridStep} patternUnits="userSpaceOnUse"><path d={`M ${gridStep} 0 H 0 V ${gridStep}`} fill="none" stroke="#c9e7ff" strokeOpacity=".10" strokeWidth=".7" vectorEffect="non-scaling-stroke"/></pattern></defs>
-      <rect x={left-w} y={top-h} width={w*3} height={h*3} fill="url(#floorplan-grid)" pointerEvents="none"/>
-      {visible.filter(p=>p.kind==='Floor').map(p=><polygon key={p.id} points={poly(p.points)} className="plan-floor"/>)}
-      {rooms.map(r=><polygon key={r.id} points={poly(r.points)} className="plan-room"/>)}
-      {visible.filter(p=>p.kind!=='Floor').map(p=><polygon key={p.id} data-plan-id={p.id} points={poly(p.points)} className={'plan-object plan-'+p.kind.toLowerCase()+(selectedId===p.id?' selected':'')}><title>{p.name}</title></polygon>)}
-      {walls.map(w=><g key={w.id} data-plan-id={w.id} data-plan-wall="true" className="plan-arch"><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} strokeWidth={w.thickness}/>{w.openings.map(o=>{const l=wallLength(w);if(l<.001)return null;const dx=(w.endX-w.x)/l,dz=(w.endZ-w.z)/l;return <line key={o.id} className={o.sill>0?'plan-window':'plan-door'} x1={w.x+dx*o.offset} y1={w.z+dz*o.offset} x2={w.x+dx*(o.offset+o.width)} y2={w.z+dz*(o.offset+o.width)} strokeWidth={w.thickness*.8}/>})}</g>)}
-      {rooms.filter(r=>r.points.length>2).map(r=>{const x=r.points.reduce((a,p)=>a+p[0],0)/r.points.length,y=r.points.reduce((a,p)=>a+p[1],0)/r.points.length;return <g key={r.id} className="plan-room-label" pointerEvents="none"><text x={x} y={y} fontSize={font*1.12} textAnchor="middle">{r.name}</text>{measurements&&<text x={x} y={y+font*1.35} fontSize={font*.92} textAnchor="middle">{(polygonArea(r.points)*10.7639).toFixed(0)} ft²</text>}</g>})}
-      {dimensionMarks}
-    </svg>
-    {!points.length&&<div className="plan-empty plan-glass">No floor plan geometry available yet.</div>}
-    <div className="plan-footer"><span>{measurements?'~ Scan estimates · Verify on site':'Measurements hidden'}</span>{measurements&&<span className="plan-scale"><i style={{width:scaleMeters*scale}}/>{planFeet(scaleMeters)}</span>}</div>
-  </div>
-}
-
 export default function Viewer({ blob, label }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const controlsRef = useRef<OrbitControls | null>(null)
@@ -213,9 +58,6 @@ export default function Viewer({ blob, label }: Props) {
   const measureMode=useRef(false)
   const [measuring,setMeasuring]=useState(false)
   const [measurePoints,setMeasurePoints]=useState<number[][]>([])
-  const planRef=useRef<SVGSVGElement>(null)
-  const [planDraw,setPlanDraw]=useState(false)
-  const [planStart,setPlanStart]=useState<[number,number]|null>(null)
   const [overlayStatus,setOverlayStatus]=useState('')
   const [overlayDraft,setOverlayDraft]=useState<ScanOverlay|null>(null)
   const [alignmentDraft,setAlignmentDraft]=useState({x:0,y:0,z:0,angle:0})
@@ -223,6 +65,8 @@ export default function Viewer({ blob, label }: Props) {
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
   const [walls,setWalls]=useState<ArchWall[]>([])
+  const [wallHistory,setWallHistory]=useState<{past:ArchWall[][];future:ArchWall[][]}>({past:[],future:[]})
+  const wallSaving=useRef(false)
   const wallEditorRef=useRef<HTMLDetailsElement>(null)
   const surfaceEditorRef=useRef<HTMLDetailsElement>(null)
   const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
@@ -628,7 +472,7 @@ export default function Viewer({ blob, label }: Props) {
     finally{setReviewReady(true)}
   }
   useEffect(()=>{
-    let live=true;setArchReady(false);setWalls([])
+    let live=true;setArchReady(false);setWalls([]);setWallHistory({past:[],future:[]})
     void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseWalls(JSON.parse(await r.data.text()))}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
@@ -715,10 +559,16 @@ export default function Viewer({ blob, label }: Props) {
   const autoPair=()=>{const mesh=selectedRef.current;if(!mesh||!surveyReady)return;const link=pairCandidate(mesh,survey);if(!link){setPairStatus('No unambiguous match. Check room assignments and alignment, or link manually.');return}setSurvey(old=>({...old,wallLink:link,verified:false}));setPairStatus('Match found; review and save survey.')}
   const roomFaces=walls.filter(w=>w.level===archLevel).flatMap(w=>(['a','b'] as const).filter(k=>!!bulkRoom.trim()&&w.surfaces?.[k]?.room.trim().toLowerCase()===bulkRoom.trim().toLowerCase()).map(k=>({w,k,surface:w.surfaces![k]!,area:Math.max(0,wallLength(w)*w.height-w.openings.reduce((a,o)=>a+o.width*o.height,0))})))
   const applyRoomPaint=()=>{if(!bulkPaint||!roomFaces.some(f=>!f.surface.accent))return;const next=walls.map(w=>{const faces=roomFaces.filter(f=>f.w.id===w.id&&!f.surface.accent);if(!faces.length)return w;const surfaces={...w.surfaces};for(const f of faces)surfaces[f.k]={...f.surface,paint:bulkPaint};return {...w,surfaces}});void persistWalls(next);const updated=next.find(w=>w.id===wallDraft.id);if(updated)setWallDraft(updated)}
-  const persistWalls=async(next:ArchWall[])=>{
-    if(!archReady||!wallsValid(next)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
-    setArchReady(false)
-    try{const path=await surveyPath('architecture-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setWalls(next);setArchStatus('Saved')}catch(e){setArchStatus(String(e))}finally{setArchReady(true)}
+  const persistWalls=async(next:ArchWall[],direction?:'undo'|'redo'):Promise<boolean>=>{
+    if(!archReady||wallSaving.current||!wallsValid(next)){setArchStatus('Invalid wall, unavailable editor, or overlapping/out-of-bounds opening');return false}
+    wallSaving.current=true;setArchReady(false);setArchStatus('Saving…')
+    try{
+      const path=await surveyPath('architecture-v1')
+      const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
+      if(r.error)throw r.error
+      setWallHistory(history=>direction==='undo'?{past:history.past.slice(0,-1),future:[...history.future,structuredClone(walls)]}:direction==='redo'?{past:[...history.past,structuredClone(walls)].slice(-50),future:history.future.slice(0,-1)}:{past:[...history.past,structuredClone(walls)].slice(-50),future:[]})
+      setWalls(next);setArchStatus('Saved privately');return true
+    }catch(e){setArchStatus('Save failed: '+String(e));return false}finally{wallSaving.current=false;setArchReady(true)}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -849,8 +699,13 @@ export default function Viewer({ blob, label }: Props) {
 @media(prefers-reduced-transparency:reduce){.plan-glass{background:#23364a;backdrop-filter:none;-webkit-backdrop-filter:none}.floor-plan{background:#15283c}}
 `}</style>
     <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.parentElement?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
-    <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button></div>
-    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} onSelect={id=>{selectById(id);setWorkspace('inspect');setPanelExpanded(true)}} onWall={w=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}/>}</div>
+    <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button><button type="button" disabled={!archReady||!wallHistory.past.length} onClick={()=>void persistWalls(wallHistory.past[wallHistory.past.length-1],'undo')}>Undo architecture</button><button type="button" disabled={!archReady||!wallHistory.future.length} onClick={()=>void persistWalls(wallHistory.future[wallHistory.future.length-1],'redo')}>Redo architecture</button></div>
+    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onCreateWall={async(a,b)=>{
+      const wall={...newWall(),level:archLevel,x:a[0],z:a[1],endX:b[0],endZ:b[1]}
+      const saved=await persistWalls([...walls,wall])
+      if(saved)setWallDraft(wall)
+      return saved
+    }} onSelect={id=>{selectById(id);setWorkspace('inspect');setPanelExpanded(true)}} onWall={w=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}/>}</div>
     <div className={"workspace-panel "+(panelExpanded?"expanded":"collapsed")}><button className="sheet-toggle" aria-expanded={panelExpanded} onClick={()=>setPanelExpanded(v=>!v)}>{panelExpanded?"Collapse tools":"Open tools"} · {workspace}</button><nav className="workspace-tabs" aria-label="Model tools">{([['inspect','Inspect'],['rooms','Rooms'],['paint','Paint'],['estimate','Estimate'],['geometry','Build'],['scans','Scans']] as const).map(([id,name])=><button key={id} aria-pressed={workspace===id} onClick={()=>{setWorkspace(id);setPanelExpanded(true)}}>{name}</button>)}</nav><div hidden={workspace!=='inspect'}>
     <div style={{padding:12,borderTop:'1px solid #304657',display:'grid',gap:8}}>
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
@@ -963,10 +818,7 @@ export default function Viewer({ blob, label }: Props) {
       <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;if(angleSnap){const l=wallLength(w),a=Math.round(Math.atan2(w.endZ-w.z,w.endX-w.x)/(Math.PI/12))*Math.PI/12;w.endX=w.x+l*Math.cos(a);w.endZ=w.z+l*Math.sin(a)}if(endpointSnap){for(const p of walls.filter(p=>p.id!==w.id&&p.level===w.level))for(const [x,z] of [[p.x,p.z],[p.endX,p.endZ]]){if(Math.hypot(w.x-x,w.z-z)<.1){w.x=x;w.z=z}if(Math.hypot(w.endX-x,w.endZ-z)<.1){w.endX=x;w.endZ=z}}}void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
       <button onClick={()=>setWallDraft({...newWall(),level:archLevel})}>New wall</button>
       {walls.filter(w=>w.level===archLevel).map(w=><div key={w.id}>{wallLength(w).toFixed(2)} m wall · {w.openings.length} openings <button onClick={()=>setWallDraft(w)}>Edit</button><button disabled={!archReady} onClick={()=>{if(confirm('Remove wall?'))void persistWalls(walls.filter(p=>p.id!==w.id))}}>Remove</button></div>)}
-      <svg ref={planRef} onClick={e=>{if(!planDraw||!planRef.current)return;const svg=planRef.current,m=svg.getScreenCTM();if(!m)return;const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(m.inverse());const point:[number,number]=[q.x,q.y];if(!planStart)setPlanStart(point);else{setWallDraft({...newWall(),level:archLevel,x:planStart[0],z:planStart[1],endX:point[0],endZ:point[1]});setPlanStart(null);setPlanDraw(false)}}} viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>{if(!planDraw)setWallDraft(w)}}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
-      <button onClick={()=>{setPlanDraw(v=>!v);setPlanStart(null)}}>{planDraw?'Cancel drawing':'Draw wall on plan'}</button>
-      {planDraw&&<small>{planStart?'Tap end point':'Tap start point'}; review dimensions and save wall.</small>}
-      <button onClick={()=>{if(planRef.current)downloadExport(new Blob([new XMLSerializer().serializeToString(planRef.current)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
+      <button disabled={mode!=='overhead'} onClick={()=>{const svg=container.current?.parentElement?.querySelector<SVGSVGElement>('.plan-drawing');if(svg)downloadExport(new Blob([serializeFloorPlan(svg)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
       <button onClick={()=>void exportGeometry()}>Export visible 3D GLB</button>
       <button onClick={()=>downloadExport(new Blob([JSON.stringify({walls,spatial,records},null,2)],{type:'application/json'}),'property-records.json')}>Export combined records</button>
       <button onClick={()=>{const quote=(v:unknown)=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ID','Room','Category','Measurements','Verified'],...Object.entries(records).map(([id,r])=>[id,r.room,r.category,r.measurements,r.verified])].map(row=>row.map(quote).join(',')).join('\n');downloadExport(new Blob([csv],{type:'text/csv'}),'components.csv')}}>Export component CSV</button>

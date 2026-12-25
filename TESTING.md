@@ -11,3 +11,5 @@ Geometry tests cover synthetic cabinet pass-through half-walls, rotated lengths,
 Fingerprint tests check legacy path compatibility, concurrent coalescing, scan isolation, and transient read retries. Current automated total: 25.
 
 Actual GLTFLoader parsing is covered by tests/scan.test.ts using a generated, self-contained GLB triangle fixture (tests/fixtures.ts), in a Node environment without any DOM or renderer. Viewer integration mocks loader responses separately. Total: 29.
+
+32 tests pass. Additional integration workflows draw directly in the main plan with WebGL disabled, verify private paths/payloads, undo and redo persisted changes, remount and restore walls, and retry a failed write without adding history. SVG export tests parse the standalone XML and assert embedded styles/measurement content and exclusion of draft geometry. Real pointer capture, GPU synchronization, responsive layout and physical touch testing still require browser/device verification.

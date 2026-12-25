@@ -27,7 +27,7 @@ None applied. Existing JSON formats and paths preserved. Optional architecture.s
 See git log for exact commit IDs. Work is on a development branch. No deployment yet.
 
 ## Exact next task
-Add the missing owner-scoped storage UPDATE policy and additive migration documentation. Then cache scan fingerprints per blob, implement schema validation and pending-save recovery for remaining survey records, and continue Phase 0 persistence integrity.
+Publish the completed commits through the connected GitHub integration, inspect CI, and validate the primary plan drawing UI in a real browser with a synthetic harness. Then implement save-conflict detection and interrupted-save recovery, finish survey shape validation, and continue shared data architecture.
 
 Shared architectural module and validated spatial/wall save/load integrated; half-wall and malformed input regressions pass. First implementation commit: 20d0d49.
 
@@ -36,3 +36,5 @@ Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_st
 25 automated tests pass; fingerprint caching coalesces concurrent calls and retries failures without changing existing paths. Build/typecheck pass. Next: separate CPU GLB parsing from viewer lifecycle and test a genuine synthetic GLB; add primary-floor-plan wall drawing and reversible architecture history. SQL repair commit follows geometry commit a32b4c6.
 
 29 tests pass, including genuine self-contained synthetic GLB parsing with no WebGL renderer, malformed/external-resource rejection and resource disposal. CPU scan module: src/model/scan.ts. Local Git push is unavailable (no HTTPS credentials); connected GitHub integration has write access and can publish commits. Next: primary floor-plan drawing and architectural undo/redo.
+
+32 tests pass and production build/typecheck pass after primary-plan wall drawing, save-gated session undo/redo, failed-save retry and standalone SVG export. FloorPlan extracted to src/components/FloorPlan.tsx. Genuine GLB parser tests run without a renderer. Session history is bounded and not yet persisted version history. Current commits: 20d0d49, a32b4c6, 02fd6b7, 2e67f36, e274fcf plus current drawing milestone. Build retains the known large chunk warning.

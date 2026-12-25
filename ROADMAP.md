@@ -13,6 +13,9 @@ Allowed statuses: Not started; In progress; Implemented; Tested; Blocked; Requir
 - In progress: remaining shared data model and persistence reliability.
 - Blocked: production Supabase policy inspection and cross-user live tests require authenticated project access.
 
+- Tested: primary SVG wall drawing, snap controls, private writes, failed-write retry, session architecture undo/redo and standalone SVG export (synthetic integration).
+- Requires user validation: real-browser/mobile drawing, GPU 2D/3D synchronization, live Storage UPDATE migration.
+
 ## Complete phased requirements
 
 # PHASE 0 — Repository audit and technical foundation
