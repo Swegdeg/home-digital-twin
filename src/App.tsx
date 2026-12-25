@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js'
 import { Box, Home, Layers, LockKeyhole, LogOut, Menu, Upload, ShieldCheck, AlertTriangle, X } from 'lucide-react'
 import { BUCKET, supabase } from './supabase'
 import Viewer from './Viewer'
+import {validateGlb} from './model/scan'
 class ViewerBoundary extends Component<{children:ReactNode},{error:string}>{state={error:''};static getDerivedStateFromError(error:unknown){return {error:String(error)}}render(){return this.state.error?<section className="viewer-wrap" style={{padding:24}}><h2>Model viewer could not start</h2><p>{this.state.error}</p><p>Your stored scan has not been changed. Try reopening the model or check browser WebGL settings.</p><button className="primary" onClick={()=>this.setState({error:''})}>Retry viewer</button></section>:this.props.children}}
 
 import {loadPaintCatalog,savePaintCatalog,type PaintColor} from './paintCatalog'
@@ -212,6 +213,8 @@ export default function App() {
     const userId = session?.user?.id
     if (!userId || !allowed) return
     setBusy(true); setMessage('')
+    try { validateGlb(await file.arrayBuffer()) }
+    catch(error) { setBusy(false); setMessage('Upload rejected: '+(error instanceof Error?error.message:String(error))); return }
     const safeName = file.name.replace(/[^a-zA-Z0-9_.-]/g, '_')
     const { error } = await supabase.storage.from(BUCKET).upload(userId + '/' + safeName, file, { contentType: 'model/gltf-binary', upsert: false })
     setBusy(false)

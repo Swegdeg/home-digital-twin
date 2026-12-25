@@ -21,3 +21,5 @@ Run npm run test:e2e after npx playwright install chromium. For installed deskto
 App-level regression tests resolve scan downloads out of order and verify that stale successes and failures cannot replace the current scan. Unit/integration total: 34.
 
 47 unit/integration tests and 3 Chrome browser scenarios pass after survey extraction/validation. Added tests cover incomplete legacy surveys, correction bounds, links, product drafts versus replacements, malformed paint, manual-geometry identity/dimensions/positions, and checklist prototype keys.
+
+48 unit/integration tests and 3 browser scenarios pass after applying shared GLB validation to scan/product/overlay uploads and asset parsing. App regression verifies that externally referenced GLB uploads never reach storage writes.

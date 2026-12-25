@@ -9,7 +9,7 @@ Finish publishing the survey/manual-geometry validation milestone, verify CI and
 ## Completed and tested
 - Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
 - Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
-- Established locked dependencies, 47 unit/integration tests, and 3 real Chrome browser scenarios.
+- Established locked dependencies, 48 unit/integration tests, and 3 real Chrome browser scenarios.
 - GLB parsing works without WebGL; floor plan selection and property tools remain available.
 - Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
 - Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
@@ -22,10 +22,10 @@ Finish publishing the survey/manual-geometry validation milestone, verify CI and
 - Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
 
 ## Validation results
-47 Vitest tests pass. TypeScript and production build pass. Three Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Known large JS chunk warning remains (~1.23 MB before gzip).
+48 Vitest tests pass. TypeScript and production build pass. Three Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Known large JS chunk warning remains (~1.23 MB before gzip).
 
 ## Published commits and deployment
-PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206 after push and PR CI passed. GitHub Pages deployment run 51734262313 is being verified.
+PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206 after push and PR CI passed. GitHub Pages deployment run 51734262313 succeeded. The live page returned HTTP 200 and references index-Ceprhm37.js, containing architectural undo and 3D retry.
 
 Published logical commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, deb3e1c6, 5fb11a78, afe21687. Local original equivalents remain on development/technical-foundation. Local Git lacks HTTPS push credentials, so connected GitHub tools publish matching Git trees and logical commits; fetch/rebase aligns the active local development branch to remote equivalents. No history was force-pushed.
 
@@ -35,8 +35,10 @@ Published logical commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, deb
 - Conflict detection, automatic saving, interrupted-save recovery, complete schema versioning, durable unified scene IDs, design variants and renovation management remain unfinished.
 - Original uploads and private records remain unchanged except explicit user saves. No private property data or scans are committed.
 - Original scan identifiers and JSON paths remain compatible. No database migrations were executed.
-- Product/overlay import paths still need the same self-contained GLB checks as the primary scan.
+- Shared GLB validation now covers product/overlay uploads and parsing as well as primary scans.
 - Safari/Firefox/LibreWolf and physical-device validation remain outstanding.
 
 ## Exact next task
-Verify the current GitHub Pages deployment, publish this survey validation milestone on development/record-validation with its tests, and review CI. Then route product/overlay GLB imports through the shared validator/disposal path; implement durable pending-write recovery and conflict-safe persistence, preserving existing records. Continue Phase 0 unified data architecture before expanding design variants.
+Publish the completed survey/asset-validation milestone to PR #2, review CI, merge and verify its Pages deployment. Then implement durable pending-write recovery and conflict-safe persistence, preserving existing records; continue Phase 0 unified data architecture before expanding design variants.
+
+PR #2: https://github.com/Swegdeg/home-digital-twin/pull/2. Initial record-validation CI passed at eb66ebbf; latest asset-validation changes await publication. No SQL migration was applied.
