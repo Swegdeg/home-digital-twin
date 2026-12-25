@@ -1,3 +1,4 @@
+import {parseScan,initializeScan,disposeScene} from './model/scan'
 import {scanFingerprint} from './persistence/scanFingerprint'
 import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type RoomRegion,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
@@ -401,18 +402,14 @@ export default function Viewer({ blob, label }: Props) {
     document.addEventListener('visibilitychange',wake)
     canvas.addEventListener('webglcontextrestored',contextRestored)
     wake()
-    const url = URL.createObjectURL(blob)
-    new GLTFLoader().load(url, gltf => {
-      if (disposed) { gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.dispose())}}); return }
-      const root = gltf.scene
-      modelRef.current = root
-      let count = 0
-      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0'); o.userData.originalPosition=o.position.clone();o.userData.originalScale=o.scale.clone();o.userData.originalQuaternion=o.quaternion.clone() } })
-      setObjects(count)
+    void parseScan(blob).then(root => {
+      if(disposed){disposeScene(root);return}
+      modelRef.current=root
+      setObjects(initializeScan(root))
       scene.add(root)
-      root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
+      root.traverse(o=>{if(/ceiling/i.test(o.name))o.visible=false})
       fit()
-    }, undefined, e => { if (!disposed) setError('Could not open this model. Upload a GLB file exported from Polycam.'); console.error(e) })
+    }).catch(e=>{if(!disposed)setError('Could not open this model: '+(e instanceof Error?e.message:String(e)))})
     return () => {
       disposed = true
       fitRef.current = null
@@ -423,20 +420,13 @@ export default function Viewer({ blob, label }: Props) {
       canvas.removeEventListener('pointerup',pointerUp)
       canvas.removeEventListener('webglcontextlost',contextLost)
       selectedRef.current = null
-      URL.revokeObjectURL(url)
       cancelAnimationFrame(raf)
       observer.disconnect()
       controls.dispose()
       outline.geometry.dispose();outline.material.dispose()
       renderer?.dispose()
       if (host.contains(canvas)) host.removeChild(canvas)
-      modelRef.current?.traverse(o => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose()
-          const mats = Array.isArray(o.material) ? o.material : [o.material]
-          mats.forEach(m => m.dispose())
-        }
-      })
+      if(modelRef.current)disposeScene(modelRef.current)
       modelRef.current = null
     }
   }, [blob, graphicsAttempt])

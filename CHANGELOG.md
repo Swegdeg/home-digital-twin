@@ -9,3 +9,4 @@
 - Added an owner/allowlist-scoped Storage UPDATE policy and non-destructive migration instructions for repeated saves (not applied to production).
 - Reused scan fingerprints across survey operations to avoid repeatedly reading and hashing large scans.
 - Added test/build checks for development branches and pull requests.
+- Moved CPU GLB parsing into a renderer-independent module; reject malformed containers and external resources; release shared geometry/materials/textures on cleanup.

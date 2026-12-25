@@ -9,3 +9,5 @@ Verify all persistence on synthetic/non-production records first. Test repeated 
 Geometry tests cover synthetic cabinet pass-through half-walls, rotated lengths, areas/perimeters, overlapping and out-of-bounds openings, malformed data and duplicate IDs. 23 tests currently pass.
 
 Fingerprint tests check legacy path compatibility, concurrent coalescing, scan isolation, and transient read retries. Current automated total: 25.
+
+Actual GLTFLoader parsing is covered by tests/scan.test.ts using a generated, self-contained GLB triangle fixture (tests/fixtures.ts), in a Node environment without any DOM or renderer. Viewer integration mocks loader responses separately. Total: 29.

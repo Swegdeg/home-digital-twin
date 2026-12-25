@@ -19,3 +19,5 @@ Known debt: repeated file hashing and auth calls; malformed JSON shape validatio
 Shared architectural types, polygon calculations and wall/opening/spatial validators now live in src/model/architecture.ts. Viewer consumes this shared module for SVG, Three geometry and save/load boundaries. Malformed spatial files keep the editor unavailable and report an error; no automatic rewrite or destructive repair occurs. Legacy JSON retains its optional fields.
 
 Derived scan fingerprints are cached in a WeakMap keyed by Blob identity. Concurrent readers share one promise; failures evict entries for retry. No file bytes are persisted locally. CI validates branch pushes/PRs; deployment remains main-only.
+
+CPU GLB validation/loading and resource disposal are in src/model/scan.ts. The main scan must be a valid self-contained GLB v2; URI resource references other than embedded data URIs are rejected before parsing to avoid unexpected remote fetches. Other product/overlay import paths still need equivalent validation. Legacy mesh survey aliases are initialized in one shared helper.

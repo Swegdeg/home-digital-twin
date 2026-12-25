@@ -34,3 +34,5 @@ Shared architectural module and validated spatial/wall save/load integrated; hal
 Storage UPDATE repair prepared in supabase/setup.sql and migrations/001_owner_storage_updates.sql. Live SQL execution and cross-user policy tests remain blocked by unavailable project access. See supabase/MIGRATIONS.md.
 
 25 automated tests pass; fingerprint caching coalesces concurrent calls and retries failures without changing existing paths. Build/typecheck pass. Next: separate CPU GLB parsing from viewer lifecycle and test a genuine synthetic GLB; add primary-floor-plan wall drawing and reversible architecture history. SQL repair commit follows geometry commit a32b4c6.
+
+29 tests pass, including genuine self-contained synthetic GLB parsing with no WebGL renderer, malformed/external-resource rejection and resource disposal. CPU scan module: src/model/scan.ts. Local Git push is unavailable (no HTTPS credentials); connected GitHub integration has write access and can publish commits. Next: primary floor-plan drawing and architectural undo/redo.

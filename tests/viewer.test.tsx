@@ -1,3 +1,4 @@
+import {syntheticScan} from './fixtures'
 import React from 'react'
 import {Blob} from 'node:buffer'
 import {webcrypto} from 'node:crypto'
@@ -17,12 +18,12 @@ vi.mock('three',async original=>{
  }}
 })
 vi.mock('three/addons/loaders/GLTFLoader.js',()=>({GLTFLoader:class {
- load(_url:string,done:(g:{scene:THREE.Group})=>void){
+ async parseAsync(){
   state.loads++
   const scene=new THREE.Group()
   const wall=new THREE.Mesh(new THREE.BoxGeometry(4,2.4,.12),new THREE.MeshStandardMaterial())
   wall.name='Synthetic Wall';scene.add(wall)
-  Promise.resolve().then(()=>done({scene}))
+  return {scene}
  }
 }}))
 vi.mock('../src/supabase',()=>({BUCKET:'test-private',supabase:{
@@ -40,7 +41,7 @@ beforeEach(()=>{
  URL.createObjectURL=vi.fn(()=> 'blob:synthetic');URL.revokeObjectURL=vi.fn()
 })
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
-const mount=()=>render(<Viewer blob={new Blob(['synthetic']) as unknown as globalThis.Blob} label="Synthetic test scan"/> )
+const mount=()=>render(<Viewer blob={new Blob([syntheticScan()]) as unknown as globalThis.Blob} label="Synthetic test scan"/> )
 describe('WebGL-independent floor plan',()=>{
  it('loads and selects scan geometry when WebGL construction fails',async()=>{
   const view=mount()
