@@ -17,3 +17,5 @@ Actual GLTFLoader parsing is covered by tests/scan.test.ts using a generated, se
 ## Browser regression suite
 
 Run npm run test:e2e after npx playwright install chromium. For installed desktop Chrome, set PLAYWRIGHT_CHANNEL=chrome. Playwright serves a synthetic-only Vite harness; production builds do not include its HTML entry. The harness supplies isolated in-memory test auth/storage adapters and a generated GLB. It never accesses private scans or Supabase records. Tests launch with WebGL disabled and cover plan load, zoom/fit, drawing, private-adapter saves and undo/redo. Desktop 1440x900, mobile portrait 390x664 (iPhone 13 emulation) and landscape 844x390 pass in installed Chrome. These are Chromium emulation, not Safari or physical iPhone tests. Browser checks now gate both development CI and production builds.
+
+App-level regression tests resolve scan downloads out of order and verify that stale successes and failures cannot replace the current scan. Unit/integration total: 34.

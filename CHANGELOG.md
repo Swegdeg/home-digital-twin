@@ -14,3 +14,4 @@
 - Undo/redo successful architectural edits within the current session; failed saves retain drawings and history.
 - Export the active plan to standalone SVG with measurements and embedded styles, excluding unsaved drafts.
 - Added real-browser floor-plan regressions for desktop and mobile portrait/landscape, including disabled WebGL, drawing, navigation and undo/redo.
+- Prevented a slower earlier scan download from replacing the most recently selected scan or surfacing stale errors.
