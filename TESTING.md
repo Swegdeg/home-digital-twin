@@ -23,3 +23,5 @@ App-level regression tests resolve scan downloads out of order and verify that s
 47 unit/integration tests and 3 Chrome browser scenarios pass after survey extraction/validation. Added tests cover incomplete legacy surveys, correction bounds, links, product drafts versus replacements, malformed paint, manual-geometry identity/dimensions/positions, and checklist prototype keys.
 
 48 unit/integration tests and 3 browser scenarios pass after applying shared GLB validation to scan/product/overlay uploads and asset parsing. App regression verifies that externally referenced GLB uploads never reach storage writes.
+
+Six real-browser scenarios pass (two workflows across three viewport projects): signed-out shell defers the modeling module, and synthetic WebGL-disabled plan editing remains functional. All 48 unit/integration tests and production TypeScript/build checks pass.

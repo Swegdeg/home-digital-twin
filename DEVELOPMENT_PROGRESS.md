@@ -9,7 +9,7 @@ Finish publishing the survey/manual-geometry validation milestone, verify CI and
 ## Completed and tested
 - Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
 - Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
-- Established locked dependencies, 48 unit/integration tests, and 3 real Chrome browser scenarios.
+- Established locked dependencies, 48 unit/integration tests, and 6 real Chrome browser scenarios.
 - GLB parsing works without WebGL; floor plan selection and property tools remain available.
 - Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
 - Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
@@ -22,7 +22,7 @@ Finish publishing the survey/manual-geometry validation milestone, verify CI and
 - Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
 
 ## Validation results
-48 Vitest tests pass. TypeScript and production build pass. Three Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Known large JS chunk warning remains (~1.23 MB before gzip).
+48 Vitest tests pass. TypeScript and production build pass. Six Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
 
 ## Published commits and deployment
 PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206 after push and PR CI passed. GitHub Pages deployment run 51734262313 succeeded. The live page returned HTTP 200 and references index-Ceprhm37.js, containing architectural undo and 3D retry.
@@ -42,3 +42,5 @@ Published logical commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, deb
 Publish the completed survey/asset-validation milestone to PR #2, review CI, merge and verify its Pages deployment. Then implement durable pending-write recovery and conflict-safe persistence, preserving existing records; continue Phase 0 unified data architecture before expanding design variants.
 
 PR #2: https://github.com/Swegdeg/home-digital-twin/pull/2. Initial record-validation CI passed at eb66ebbf; latest asset-validation changes await publication. No SQL migration was applied.
+
+Modeling assets now load lazily after a model is opened. GLB validation moved into a pure, renderer-free module. Six real-browser checks pass, including a signed-out request audit that confirms Viewer is not loaded. Current PR #2 also includes these changes in a separate performance commit. Exact next task remains final CI/deployment verification followed by durable pending-write recovery/conflict-safe persistence.
