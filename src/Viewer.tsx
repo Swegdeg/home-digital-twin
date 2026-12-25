@@ -1,10 +1,15 @@
+import {serializeFloorPlan} from './model/planExport'
+import FloorPlan from './components/FloorPlan'
+import {parseScan,initializeScan,disposeScene} from './model/scan'
+import {scanFingerprint} from './persistence/scanFingerprint'
+import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { Move, Maximize2, RotateCcw, Ruler } from 'lucide-react'
+import { Move, Maximize2, RotateCcw } from 'lucide-react'
 
 import { supabase, BUCKET } from './supabase'
 type ProductSpec={brand:string;model:string;kind:string;source:string;width:number;height:number;depth:number;clearance:number;color:string;asset?:string;replace:boolean}
@@ -23,24 +28,6 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
-type RoomRegion={id:string;name:string;level:string;points:[number,number][];height:number}
-type ScanOverlay={id:string;name:string;path:string;level:string;x:number;y:number;z:number;angle:number;opacity:number;visible:boolean}
-type SpatialData={rooms:RoomRegion[];elevations:Record<string,number>;overlays?:ScanOverlay[];alignment?:{x:number;y:number;z:number;angle:number}}
-const emptySpatial=():SpatialData=>({rooms:[],elevations:{'First floor':0}})
-const polygonArea=(p:[number,number][])=>Math.abs(p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+v[0]*q[1]-q[0]*v[1]},0))/2
-const simplePolygon=(p:[number,number][])=>{
- const cross=(a:number[],b:number[],c:number[])=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
- const on=(a:number[],b:number[],c:number[])=>Math.abs(cross(a,b,c))<1e-9&&c[0]>=Math.min(a[0],b[0])-1e-9&&c[0]<=Math.max(a[0],b[0])+1e-9&&c[1]>=Math.min(a[1],b[1])-1e-9&&c[1]<=Math.max(a[1],b[1])+1e-9
- for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];if(Math.hypot(a[0]-b[0],a[1]-b[1])<1e-6)return false;for(let j=i+1;j<p.length;j++){if(j===i+1||(i===0&&j===p.length-1))continue;const c=p[j],d=p[(j+1)%p.length];if((cross(a,b,c)*cross(a,b,d)<0&&cross(c,d,a)*cross(c,d,b)<0)||on(a,b,c)||on(a,b,d)||on(c,d,a)||on(c,d,b))return false}}
- return true
-}
-const perimeter=(p:[number,number][])=>p.reduce((a,v,i)=>{const q=p[(i+1)%p.length];return a+Math.hypot(v[0]-q[0],v[1]-q[1])},0)
-type Opening={id:string;kind:'Door'|'Window'|'Pass-through';offset:number;width:number;height:number;sill:number}
-type WallSurface={accent?:boolean;room:string;paint?:PaintAssignment;material?:string;condition?:string}
-type ArchWall={surfaces?:{a?:WallSurface;b?:WallSurface};id:string;level:string;x:number;z:number;endX:number;endZ:number;height:number;thickness:number;openings:Opening[]}
-const newWall=():ArchWall=>({id:crypto.randomUUID(),level:'First floor',x:0,z:0,endX:3,endZ:0,height:2.44,thickness:.114,openings:[]})
-function wallLength(w:ArchWall){return Math.hypot(w.endX-w.x,w.endZ-w.z)}
-function wallValid(w:ArchWall){const l=wallLength(w);return [w.x,w.z,w.endX,w.endZ,w.height,w.thickness].every(Number.isFinite)&&l>.01&&w.height>.01&&w.thickness>.01&&w.openings.every(o=>[o.offset,o.width,o.height,o.sill].every(Number.isFinite)&&o.offset>=0&&o.width>0&&o.height>0&&o.sill>=0&&o.offset+o.width<=l&&o.sill+o.height<=w.height)&&w.openings.every((o,i)=>w.openings.slice(i+1).every(p=>o.offset+o.width<=p.offset||p.offset+p.width<=o.offset||o.sill+o.height<=p.sill||p.sill+p.height<=o.sill))}
 type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
@@ -51,163 +38,6 @@ const classify = (name:string) => {
 }
 const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 interface Props { blob: Blob; label: string }
-
-type PlanPoint=[number,number]
-type PlanItem={id:string;name:string;kind:string;points:PlanPoint[]}
-type PlanCamera={zoom:number;x:number;y:number}
-type PlanDimension={id:string;a:PlanPoint;b:PlanPoint;offset:number;approx?:boolean}
-const planDistance=(a:PlanPoint,b:PlanPoint)=>Math.hypot(b[0]-a[0],b[1]-a[1])
-const planFeet=(m:number)=>{const inches=Math.round(m*39.37007874);return Math.floor(inches/12)+"′ "+inches%12+"″"}
-function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,resetToken}:{items:PlanItem[];walls:ArchWall[];rooms:RoomRegion[];selectedId?:string;onSelect:(id:string)=>void;onWall:(wall:ArchWall)=>void;resetToken:number}){
-  const svgRef=useRef<SVGSVGElement>(null)
-  const [camera,setCamera]=useState<PlanCamera>({zoom:1,x:0,y:0})
-  const cameraRef=useRef(camera)
-  const [size,setSize]=useState({width:640,height:480})
-  const [measurements,setMeasurements]=useState(true)
-  const [furniture,setFurniture]=useState(false)
-  const [dragging,setDragging]=useState(false)
-  const pointers=useRef(new Map<number,PlanPoint>())
-  const gesture=useRef<{start:PlanPoint;target:string|null;wall:boolean;moved:boolean}|null>(null)
-  const update=(next:PlanCamera)=>{cameraRef.current=next;setCamera(next)}
-  const fit=()=>update({zoom:1,x:0,y:0})
-  useEffect(()=>{fit()},[resetToken])
-  useEffect(()=>{
-    const el=svgRef.current;if(!el)return
-    const observer=new ResizeObserver(()=>{const r=el.getBoundingClientRect();setSize({width:Math.max(1,r.width),height:Math.max(1,r.height)})})
-    observer.observe(el);return()=>observer.disconnect()
-  },[])
-  const visible=items.filter(p=>p.kind==='Floor'||furniture||['Wall','Door','Window'].includes(p.kind))
-  const points=[...visible.flatMap(p=>p.points),...walls.flatMap(w=>[[w.x,w.z],[w.endX,w.endZ]] as PlanPoint[]),...rooms.flatMap(r=>r.points)].filter(p=>p.every(Number.isFinite))
-  const minX=points.length?Math.min(...points.map(p=>p[0])):0,maxX=points.length?Math.max(...points.map(p=>p[0])):1
-  const minY=points.length?Math.min(...points.map(p=>p[1])):0,maxY=points.length?Math.max(...points.map(p=>p[1])):1
-  const baseW=Math.max(1,maxX-minX)+2,baseH=Math.max(1,maxY-minY)+2
-  const center:PlanPoint=[(minX+maxX)/2,(minY+maxY)/2]
-  const boundsRef=useRef({baseW,baseH})
-  boundsRef.current={baseW,baseH}
-  const scaleAt=(c:PlanCamera)=>{const r=svgRef.current?.getBoundingClientRect();const b=boundsRef.current;return Math.max(.00001,Math.min((r?.width||1)/b.baseW,(r?.height||1)/b.baseH)*c.zoom)}
-  const zoomAt=(factor:number,at?:PlanPoint,from?:PlanPoint)=>{
-    const c=cameraRef.current,r=svgRef.current?.getBoundingClientRect();if(!r)return
-    const zoom=Math.max(.35,Math.min(12,c.zoom*factor))
-    const old=from||at||[r.left+r.width/2,r.top+r.height/2],next=at||old
-    const mid:PlanPoint=[r.left+r.width/2,r.top+r.height/2]
-    const s=scaleAt(c),ns=s*zoom/c.zoom
-    update({zoom,x:c.x+(old[0]-mid[0])/s-(next[0]-mid[0])/ns,y:c.y+(old[1]-mid[1])/s-(next[1]-mid[1])/ns})
-  }
-  const pan=(dx:number,dy:number)=>{const c=cameraRef.current,s=scaleAt(c);update({...c,x:c.x-dx/s,y:c.y-dy/s})}
-  useEffect(()=>{
-    const el=svgRef.current;if(!el)return
-    const wheel=(e:WheelEvent)=>{e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?el.clientHeight:1);zoomAt(Math.exp(-Math.max(-250,Math.min(250,delta))*.003),[e.clientX,e.clientY])}
-    el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel)
-  },[])
-  const endPointer=(e:ReactPointerEvent<SVGSVGElement>,cancel=false)=>{
-    if(!pointers.current.has(e.pointerId))return
-    const g=gesture.current,hadMultiple=pointers.current.size>1
-    pointers.current.delete(e.pointerId)
-    if(!cancel&&!hadMultiple&&!pointers.current.size&&g&&!g.moved&&g.target){
-      if(g.wall){const w=walls.find(w=>w.id===g.target);if(w)onWall(w)}else onSelect(g.target)
-    }
-    if(!pointers.current.size){gesture.current=null;setDragging(false)}
-    else if(g)g.moved=true
-    if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId)
-  }
-  const w=baseW/camera.zoom,h=baseH/camera.zoom
-  const left=center[0]+camera.x-w/2,top=center[1]+camera.y-h/2
-  const scale=Math.max(.00001,Math.min(size.width/w,size.height/h))
-  const font=Math.min(.65,Math.max(.045,12/scale))
-  const dimensions:PlanDimension[]=[]
-  if(points.length){
-    dimensions.push({id:'overall-x',a:[minX,minY],b:[maxX,minY],offset:-.65,approx:items.length>0},{id:'overall-y',a:[maxX,minY],b:[maxX,maxY],offset:-.65,approx:items.length>0})
-  }
-  for(const wall of walls) {
-    const a:PlanPoint=[wall.x,wall.z],b:PlanPoint=[wall.endX,wall.endZ],l=planDistance(a,b)
-    if(l<.001)continue
-    dimensions.push({id:'wall-'+wall.id,a,b,offset:Math.max(.18,wall.thickness/2+.12)})
-    for(const o of wall.openings){const dx=(b[0]-a[0])/l,dy=(b[1]-a[1])/l;dimensions.push({id:'opening-'+wall.id+'-'+o.id,a:[a[0]+dx*o.offset,a[1]+dy*o.offset],b:[a[0]+dx*(o.offset+o.width),a[1]+dy*(o.offset+o.width)],offset:-Math.max(.18,wall.thickness/2+.12)})}
-  }
-  for(const p of visible){
-    if(!['Wall','Door','Window'].includes(p.kind)||p.points.length<4)continue
-    const edges=p.points.map((a,i)=>({a,b:p.points[(i+1)%p.points.length]})).sort((s,t)=>planDistance(t.a,t.b)-planDistance(s.a,s.b))
-    const edge=edges[0];if(planDistance(edge.a,edge.b)<.12)continue
-    dimensions.push({id:'scan-'+p.id,...edge,offset:.14,approx:true})
-  }
-  const occupied:{x:number;y:number;w:number;h:number}[]=[]
-  const dimensionMarks=measurements?dimensions.flatMap(d=>{
-    const l=planDistance(d.a,d.b);if(l<.001||!Number.isFinite(l))return []
-    const nx=-(d.b[1]-d.a[1])/l,ny=(d.b[0]-d.a[0])/l
-    const a:PlanPoint=[d.a[0]+nx*d.offset,d.a[1]+ny*d.offset],b:PlanPoint=[d.b[0]+nx*d.offset,d.b[1]+ny*d.offset]
-    const label=(d.approx?'~':'')+planFeet(l),x=(a[0]+b[0])/2,y=(a[1]+b[1])/2
-    const box={x,y,w:font*(label.length*.62+1),h:font*1.45}
-    if(x<left||x>left+w||y<top||y>top+h||l*scale<24||occupied.some(o=>Math.abs(o.x-x)<(o.w+box.w)/2&&Math.abs(o.y-y)<(o.h+box.h)/2))return []
-    occupied.push(box)
-    const tick=4/scale,dir=d.offset<0?-1:1
-    return [<g key={d.id} className="plan-dimension">
-      <line x1={d.a[0]} y1={d.a[1]} x2={a[0]+nx*tick*dir} y2={a[1]+ny*tick*dir}/>
-      <line x1={d.b[0]} y1={d.b[1]} x2={b[0]+nx*tick*dir} y2={b[1]+ny*tick*dir}/>
-      <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]}/>
-      {[a,b].map((p,i)=><line key={i} x1={p[0]-tick*(nx-ny)*.65} y1={p[1]-tick*(ny+nx)*.65} x2={p[0]+tick*(nx-ny)*.65} y2={p[1]+tick*(ny+nx)*.65}/>)}
-      <text x={x} y={y} fontSize={font*.9} textAnchor="middle" dominantBaseline="central">{label}</text>
-    </g>]
-  }):[]
-  const poly=(p:PlanPoint[])=>p.map(q=>q.join(',')).join(' ')
-  const gridStep=scale>150?.25:scale>65?.5:scale>25?1:scale>10?2:5
-  const scaleMeters=[.01,.02,.05,.1,.2,.5,1,2,5,10,20,50,100].reduce((best,m)=>Math.abs(m*scale-65)<Math.abs(best*scale-65)?m:best,.01)
-  return <div className="floor-plan">
-    <div className="plan-toolbar">
-      <div className="plan-glass plan-nav" aria-label="Plan navigation">
-        <button type="button" onClick={()=>zoomAt(1/1.25)} aria-label="Zoom out" title="Zoom out (−)">−</button>
-        <span className="plan-percent">{Math.round(camera.zoom*100)}%</span>
-        <button type="button" onClick={()=>zoomAt(1.25)} aria-label="Zoom in" title="Zoom in (+)">+</button>
-        <button type="button" onClick={fit} title="Fit plan (0)">Fit</button>
-      </div>
-      <div className="plan-glass plan-options">
-        <button type="button" aria-pressed={measurements} onClick={()=>setMeasurements(v=>!v)} title="Toggle measurements (M)"><Ruler size={16}/> Measurements</button>
-        <button type="button" aria-pressed={furniture} onClick={()=>setFurniture(v=>!v)}>Furniture</button>
-      </div>
-    </div>
-    <svg ref={svgRef} tabIndex={0} role="group" aria-label="Interactive floor plan. Drag to pan; scroll or pinch to zoom. Arrow keys or WASD pan, plus and minus zoom, zero fits, M toggles measurements." className={'plan-drawing'+(dragging?' dragging':'')} viewBox={[left,top,w,h].join(' ')}
-      onContextMenu={e=>e.preventDefault()}
-      onPointerDown={e=>{
-        if(e.pointerType==='mouse'&&![0,1,2].includes(e.button))return
-        const p:PlanPoint=[e.clientX,e.clientY],target=(e.target as Element).closest('[data-plan-id]')
-        if(!pointers.current.size){gesture.current={start:p,target:e.button===0?target?.getAttribute('data-plan-id')||null:null,wall:target?.getAttribute('data-plan-wall')==='true',moved:false};e.currentTarget.focus({preventScroll:true})}
-        else if(gesture.current)gesture.current.moved=true
-        pointers.current.set(e.pointerId,p);e.currentTarget.setPointerCapture(e.pointerId);setDragging(true)
-      }}
-      onPointerMove={e=>{
-        const before=pointers.current.get(e.pointerId);if(!before)return
-        const next:PlanPoint=[e.clientX,e.clientY],other=[...pointers.current.entries()].find(([id])=>id!==e.pointerId)?.[1]
-        pointers.current.set(e.pointerId,next)
-        const g=gesture.current;if(g&&planDistance(g.start,next)>5)g.moved=true
-        if(other){const beforeDistance=planDistance(before,other),nextDistance=planDistance(next,other);if(beforeDistance>1&&nextDistance>1)zoomAt(nextDistance/beforeDistance,[(next[0]+other[0])/2,(next[1]+other[1])/2],[(before[0]+other[0])/2,(before[1]+other[1])/2])}
-        else if(g?.moved)pan(next[0]-before[0],next[1]-before[1])
-      }}
-      onPointerUp={e=>endPointer(e)} onPointerCancel={e=>endPointer(e,true)} onLostPointerCapture={e=>endPointer(e,true)}
-      onKeyDown={e=>{
-        const key=e.key.toLowerCase(),step=e.shiftKey?100:35
-        if(['arrowleft','a'].includes(key))pan(step,0)
-        else if(['arrowright','d'].includes(key))pan(-step,0)
-        else if(['arrowup','w'].includes(key))pan(0,step)
-        else if(['arrowdown','s'].includes(key))pan(0,-step)
-        else if(['+','='].includes(key))zoomAt(1.25)
-        else if(['-','_'].includes(key))zoomAt(1/1.25)
-        else if(['0','home'].includes(key))fit()
-        else if(key==='m'&&!e.repeat)setMeasurements(v=>!v)
-        else return
-        e.preventDefault()
-      }}>
-      <defs><pattern id="floorplan-grid" width={gridStep} height={gridStep} patternUnits="userSpaceOnUse"><path d={`M ${gridStep} 0 H 0 V ${gridStep}`} fill="none" stroke="#c9e7ff" strokeOpacity=".10" strokeWidth=".7" vectorEffect="non-scaling-stroke"/></pattern></defs>
-      <rect x={left-w} y={top-h} width={w*3} height={h*3} fill="url(#floorplan-grid)" pointerEvents="none"/>
-      {visible.filter(p=>p.kind==='Floor').map(p=><polygon key={p.id} points={poly(p.points)} className="plan-floor"/>)}
-      {rooms.map(r=><polygon key={r.id} points={poly(r.points)} className="plan-room"/>)}
-      {visible.filter(p=>p.kind!=='Floor').map(p=><polygon key={p.id} data-plan-id={p.id} points={poly(p.points)} className={'plan-object plan-'+p.kind.toLowerCase()+(selectedId===p.id?' selected':'')}><title>{p.name}</title></polygon>)}
-      {walls.map(w=><g key={w.id} data-plan-id={w.id} data-plan-wall="true" className="plan-arch"><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} strokeWidth={w.thickness}/>{w.openings.map(o=>{const l=wallLength(w);if(l<.001)return null;const dx=(w.endX-w.x)/l,dz=(w.endZ-w.z)/l;return <line key={o.id} className={o.sill>0?'plan-window':'plan-door'} x1={w.x+dx*o.offset} y1={w.z+dz*o.offset} x2={w.x+dx*(o.offset+o.width)} y2={w.z+dz*(o.offset+o.width)} strokeWidth={w.thickness*.8}/>})}</g>)}
-      {rooms.filter(r=>r.points.length>2).map(r=>{const x=r.points.reduce((a,p)=>a+p[0],0)/r.points.length,y=r.points.reduce((a,p)=>a+p[1],0)/r.points.length;return <g key={r.id} className="plan-room-label" pointerEvents="none"><text x={x} y={y} fontSize={font*1.12} textAnchor="middle">{r.name}</text>{measurements&&<text x={x} y={y+font*1.35} fontSize={font*.92} textAnchor="middle">{(polygonArea(r.points)*10.7639).toFixed(0)} ft²</text>}</g>})}
-      {dimensionMarks}
-    </svg>
-    {!points.length&&<div className="plan-empty plan-glass">No floor plan geometry available yet.</div>}
-    <div className="plan-footer"><span>{measurements?'~ Scan estimates · Verify on site':'Measurements hidden'}</span>{measurements&&<span className="plan-scale"><i style={{width:scaleMeters*scale}}/>{planFeet(scaleMeters)}</span>}</div>
-  </div>
-}
 
 export default function Viewer({ blob, label }: Props) {
   const container = useRef<HTMLDivElement>(null)
@@ -228,9 +58,6 @@ export default function Viewer({ blob, label }: Props) {
   const measureMode=useRef(false)
   const [measuring,setMeasuring]=useState(false)
   const [measurePoints,setMeasurePoints]=useState<number[][]>([])
-  const planRef=useRef<SVGSVGElement>(null)
-  const [planDraw,setPlanDraw]=useState(false)
-  const [planStart,setPlanStart]=useState<[number,number]|null>(null)
   const [overlayStatus,setOverlayStatus]=useState('')
   const [overlayDraft,setOverlayDraft]=useState<ScanOverlay|null>(null)
   const [alignmentDraft,setAlignmentDraft]=useState({x:0,y:0,z:0,angle:0})
@@ -238,6 +65,8 @@ export default function Viewer({ blob, label }: Props) {
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
   const [walls,setWalls]=useState<ArchWall[]>([])
+  const [wallHistory,setWallHistory]=useState<{past:ArchWall[][];future:ArchWall[][]}>({past:[],future:[]})
+  const wallSaving=useRef(false)
   const wallEditorRef=useRef<HTMLDetailsElement>(null)
   const surfaceEditorRef=useRef<HTMLDetailsElement>(null)
   const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
@@ -302,7 +131,10 @@ export default function Viewer({ blob, label }: Props) {
   const selectedRef = useRef<THREE.Mesh | null>(null)
   const modeRef = useRef<'overhead' | 'angled'>('overhead')
   const [mode, setMode] = useState<'overhead' | 'angled'>('overhead')
+  const [graphicsError, setGraphicsError] = useState('')
+  const [graphicsAttempt, setGraphicsAttempt] = useState(0)
   const fitRef = useRef<(() => void) | null>(null)
+  const wakeRenderRef = useRef<(() => void) | null>(null)
   useEffect(() => {
     const host = container.current
     if (!host) return
@@ -313,13 +145,23 @@ export default function Viewer({ blob, label }: Props) {
     const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 10000)
     camera.position.set(6, 6, 8)
     cameraRef.current = camera
-    let renderer:THREE.WebGLRenderer
+    setGraphicsError('')
+    setObjects(0)
+    let renderer:THREE.WebGLRenderer | undefined
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }) }
-    catch(e) { setError('Unable to initialize WebGL. Check browser hardware acceleration and WebGL settings. '+String(e)); return }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.outputColorSpace = THREE.SRGBColorSpace
-    host.appendChild(renderer.domElement)
-    const controls = new OrbitControls(camera, renderer.domElement)
+    catch { setGraphicsError('3D graphics are unavailable. The floor plan and property tools remain available.') }
+    const canvas = renderer?.domElement ?? document.createElement('canvas')
+    if(renderer){
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+      renderer.outputColorSpace = THREE.SRGBColorSpace
+      host.appendChild(canvas)
+    }
+    const contextLost = (event: Event) => {
+      event.preventDefault()
+      setGraphicsError('3D graphics were interrupted. Your stored scan is unchanged. Use the floor plan or retry 3D.')
+    }
+    canvas.addEventListener('webglcontextlost', contextLost)
+    const controls = new OrbitControls(camera, canvas)
     controls.enableDamping = true
     controls.dampingFactor = .06
     controlsRef.current = controls
@@ -359,7 +201,7 @@ export default function Viewer({ blob, label }: Props) {
     const pointerDown = (e: PointerEvent) => { down = {x:e.clientX,y:e.clientY} }
     const pointerUp = (e: PointerEvent) => {
       if (!e.isPrimary || Math.hypot(e.clientX-down.x,e.clientY-down.y)>8 || !modelRef.current) return
-      const rect = renderer.domElement.getBoundingClientRect()
+      const rect = canvas.getBoundingClientRect()
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)/rect.width*2-1, -(e.clientY-rect.top)/rect.height*2+1),camera)
       if(measureMode.current){const h=ray.intersectObject(modelRef.current,true).find(h=>{let o:THREE.Object3D|null=h.object;while(o){if(!o.visible)return false;o=o.parent}return h.object instanceof THREE.Mesh});if(h)setMeasurePoints(old=>old.length===1?[...old,h.point.toArray()]:[h.point.toArray()]);return}
@@ -380,52 +222,58 @@ export default function Viewer({ blob, label }: Props) {
       const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
       if ('color' in mat && mat.color instanceof THREE.Color) setColor('#'+mat.color.getHexString())
     }
-    renderer.domElement.addEventListener('pointerdown',pointerDown)
-    renderer.domElement.addEventListener('pointerup',pointerUp)
+    canvas.addEventListener('pointerdown',pointerDown)
+    canvas.addEventListener('pointerup',pointerUp)
     setSelected(null)
     selectedRef.current = null
     let raf = 0
-    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; fit() }
+    const resize = () => { const w = host.clientWidth || 1, h = host.clientHeight || 1; camera.aspect = w / h; camera.updateProjectionMatrix(); renderer?.setSize(w, h, false); canvas.style.width = '100%'; canvas.style.height = '100%'; fit() }
     const observer = new ResizeObserver(resize)
     observer.observe(host)
     resize()
-    const render = () => { raf = requestAnimationFrame(render); controls.update(); outline.visible=!!selectedRef.current && selectedRef.current.visible;if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current); renderer.render(scene, camera) }
-    render()
-    const url = URL.createObjectURL(blob)
-    new GLTFLoader().load(url, gltf => {
-      if (disposed) return
-      const root = gltf.scene
-      modelRef.current = root
-      let count = 0
-      root.traverse(o => { if (o instanceof THREE.Mesh) { count++; o.userData.surveyId = 'F1-M-'+String(count).padStart(3,'0'); o.userData.originalPosition=o.position.clone();o.userData.originalScale=o.scale.clone();o.userData.originalQuaternion=o.quaternion.clone() } })
-      setObjects(count)
+    const render = () => {
+      raf = 0
+      if(disposed || !renderer || modeRef.current==='overhead' || document.hidden || renderer.getContext().isContextLost())return
+      controls.update()
+      outline.visible=!!selectedRef.current && selectedRef.current.visible
+      if(outline.visible && selectedRef.current)outline.setFromObject(selectedRef.current)
+      renderer.render(scene, camera)
+      raf = requestAnimationFrame(render)
+    }
+    const wake = () => { if(!raf)render() }
+    const contextRestored = () => {setGraphicsError('');wake()}
+    wakeRenderRef.current = wake
+    document.addEventListener('visibilitychange',wake)
+    canvas.addEventListener('webglcontextrestored',contextRestored)
+    wake()
+    void parseScan(blob).then(root => {
+      if(disposed){disposeScene(root);return}
+      modelRef.current=root
+      setObjects(initializeScan(root))
       scene.add(root)
-      root.traverse(o => { if (/ceiling/i.test(o.name)) o.visible = false })
+      root.traverse(o=>{if(/ceiling/i.test(o.name))o.visible=false})
       fit()
-    }, undefined, e => { if (!disposed) setError('Could not open this model. Upload a GLB file exported from Polycam.'); console.error(e) })
+    }).catch(e=>{if(!disposed)setError('Could not open this model: '+(e instanceof Error?e.message:String(e)))})
     return () => {
       disposed = true
       fitRef.current = null
-      renderer.domElement.removeEventListener('pointerdown',pointerDown)
-      renderer.domElement.removeEventListener('pointerup',pointerUp)
+      wakeRenderRef.current = null
+      document.removeEventListener('visibilitychange',wake)
+      canvas.removeEventListener('webglcontextrestored',contextRestored)
+      canvas.removeEventListener('pointerdown',pointerDown)
+      canvas.removeEventListener('pointerup',pointerUp)
+      canvas.removeEventListener('webglcontextlost',contextLost)
       selectedRef.current = null
-      URL.revokeObjectURL(url)
       cancelAnimationFrame(raf)
       observer.disconnect()
       controls.dispose()
       outline.geometry.dispose();outline.material.dispose()
-      renderer.dispose()
-      if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement)
-      modelRef.current?.traverse(o => {
-        if (o instanceof THREE.Mesh) {
-          o.geometry.dispose()
-          const mats = Array.isArray(o.material) ? o.material : [o.material]
-          mats.forEach(m => m.dispose())
-        }
-      })
+      renderer?.dispose()
+      if (host.contains(canvas)) host.removeChild(canvas)
+      if(modelRef.current)disposeScene(modelRef.current)
       modelRef.current = null
     }
-  }, [blob])
+  }, [blob, graphicsAttempt])
   useEffect(() => {
     modelRef.current?.traverse(obj => {
       const name = obj.name.toLowerCase()
@@ -451,8 +299,7 @@ export default function Viewer({ blob, label }: Props) {
   const surveyPath = async (id:string) => {
     const {data,error} = await supabase.auth.getUser()
     if(error || !data.user) throw new Error('Sign in again')
-    const hash = await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())
-    const fingerprint = Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+    const fingerprint = await scanFingerprint(blob)
     return data.user.id+'/surveys/'+fingerprint+'/'+id+'.json'
   }
   useEffect(()=>{
@@ -625,19 +472,19 @@ export default function Viewer({ blob, label }: Props) {
     finally{setReviewReady(true)}
   }
   useEffect(()=>{
-    let live=true;setArchReady(false);setWalls([])
-    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text());if(!Array.isArray(data)||!data.every(wallValid))throw Error('Invalid architecture data')}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
+    let live=true;setArchReady(false);setWalls([]);setWallHistory({past:[],future:[]})
+    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseWalls(JSON.parse(await r.data.text()))}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
   useEffect(()=>{
     let live=true;setSpatialReady(false);setSpatial(emptySpatial())
-    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=JSON.parse(await r.data.text())}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
+    void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseSpatial(JSON.parse(await r.data.text()))}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
     return()=>{live=false}
   },[blob])
   const saveSpatial=async(next:SpatialData)=>{
     if(!spatialReady)return
     setSpatialReady(false)
-    try{const path=await surveyPath('spatial-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setSpatial(next);setSpatialStatus('Saved')}catch(e){setSpatialStatus(String(e))}finally{setSpatialReady(true)}
+    try{parseSpatial(next);const path=await surveyPath('spatial-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setSpatial(next);setSpatialStatus('Saved')}catch(e){setSpatialStatus(String(e))}finally{setSpatialReady(true)}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -712,10 +559,16 @@ export default function Viewer({ blob, label }: Props) {
   const autoPair=()=>{const mesh=selectedRef.current;if(!mesh||!surveyReady)return;const link=pairCandidate(mesh,survey);if(!link){setPairStatus('No unambiguous match. Check room assignments and alignment, or link manually.');return}setSurvey(old=>({...old,wallLink:link,verified:false}));setPairStatus('Match found; review and save survey.')}
   const roomFaces=walls.filter(w=>w.level===archLevel).flatMap(w=>(['a','b'] as const).filter(k=>!!bulkRoom.trim()&&w.surfaces?.[k]?.room.trim().toLowerCase()===bulkRoom.trim().toLowerCase()).map(k=>({w,k,surface:w.surfaces![k]!,area:Math.max(0,wallLength(w)*w.height-w.openings.reduce((a,o)=>a+o.width*o.height,0))})))
   const applyRoomPaint=()=>{if(!bulkPaint||!roomFaces.some(f=>!f.surface.accent))return;const next=walls.map(w=>{const faces=roomFaces.filter(f=>f.w.id===w.id&&!f.surface.accent);if(!faces.length)return w;const surfaces={...w.surfaces};for(const f of faces)surfaces[f.k]={...f.surface,paint:bulkPaint};return {...w,surfaces}});void persistWalls(next);const updated=next.find(w=>w.id===wallDraft.id);if(updated)setWallDraft(updated)}
-  const persistWalls=async(next:ArchWall[])=>{
-    if(!archReady||!next.every(wallValid)){setArchStatus('Invalid wall or overlapping/out-of-bounds opening');return}
-    setArchReady(false)
-    try{const path=await surveyPath('architecture-v1');const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'});if(r.error)throw r.error;setWalls(next);setArchStatus('Saved')}catch(e){setArchStatus(String(e))}finally{setArchReady(true)}
+  const persistWalls=async(next:ArchWall[],direction?:'undo'|'redo'):Promise<boolean>=>{
+    if(!archReady||wallSaving.current||!wallsValid(next)){setArchStatus('Invalid wall, unavailable editor, or overlapping/out-of-bounds opening');return false}
+    wallSaving.current=true;setArchReady(false);setArchStatus('Saving…')
+    try{
+      const path=await surveyPath('architecture-v1')
+      const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
+      if(r.error)throw r.error
+      setWallHistory(history=>direction==='undo'?{past:history.past.slice(0,-1),future:[...history.future,structuredClone(walls)]}:direction==='redo'?{past:[...history.past,structuredClone(walls)].slice(-50),future:history.future.slice(0,-1)}:{past:[...history.past,structuredClone(walls)].slice(-50),future:[]})
+      setWalls(next);setArchStatus('Saved privately');return true
+    }catch(e){setArchStatus('Save failed: '+String(e));return false}finally{wallSaving.current=false;setArchReady(true)}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -791,7 +644,7 @@ export default function Viewer({ blob, label }: Props) {
     root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const id=String(o.userData.surveyId),name=o.name||o.parent?.name||id,kind=records[id]?.category||classify(name)||classify(o.parent?.name||'');if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[id]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}if(pts.every(p=>p.every(Number.isFinite)))planItems.push({id,name,kind,points:pts})})
   }
   const planWalls=walls.filter(w=>w.level===archLevel),planRooms=spatial.rooms.filter(r=>r.level===archLevel)
-  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.()}
+  const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.();wakeRenderRef.current?.()}
   useEffect(()=>{let live=true;void loadPaintCatalog().then(rows=>{if(live){setCatalog(rows);setCatalogStatus(rows.length+' cached colors')}}).catch(e=>{if(live)setCatalogStatus(String(e))});return()=>{live=false}},[])
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -846,8 +699,13 @@ export default function Viewer({ blob, label }: Props) {
 @media(prefers-reduced-transparency:reduce){.plan-glass{background:#23364a;backdrop-filter:none;-webkit-backdrop-filter:none}.floor-plan{background:#15283c}}
 `}</style>
     <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.parentElement?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
-    <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button></div>
-    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} onSelect={id=>{selectById(id);setWorkspace('inspect');setPanelExpanded(true)}} onWall={w=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}/>}</div>
+    <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button><button type="button" disabled={!archReady||!wallHistory.past.length} onClick={()=>void persistWalls(wallHistory.past[wallHistory.past.length-1],'undo')}>Undo architecture</button><button type="button" disabled={!archReady||!wallHistory.future.length} onClick={()=>void persistWalls(wallHistory.future[wallHistory.future.length-1],'redo')}>Redo architecture</button></div>
+    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onCreateWall={async(a,b)=>{
+      const wall={...newWall(),level:archLevel,x:a[0],z:a[1],endX:b[0],endZ:b[1]}
+      const saved=await persistWalls([...walls,wall])
+      if(saved)setWallDraft(wall)
+      return saved
+    }} onSelect={id=>{selectById(id);setWorkspace('inspect');setPanelExpanded(true)}} onWall={w=>{setWallDraft(w);setWorkspace('geometry');setPanelExpanded(true)}}/>}</div>
     <div className={"workspace-panel "+(panelExpanded?"expanded":"collapsed")}><button className="sheet-toggle" aria-expanded={panelExpanded} onClick={()=>setPanelExpanded(v=>!v)}>{panelExpanded?"Collapse tools":"Open tools"} · {workspace}</button><nav className="workspace-tabs" aria-label="Model tools">{([['inspect','Inspect'],['rooms','Rooms'],['paint','Paint'],['estimate','Estimate'],['geometry','Build'],['scans','Scans']] as const).map(([id,name])=><button key={id} aria-pressed={workspace===id} onClick={()=>{setWorkspace(id);setPanelExpanded(true)}}>{name}</button>)}</nav><div hidden={workspace!=='inspect'}>
     <div style={{padding:12,borderTop:'1px solid #304657',display:'grid',gap:8}}>
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
@@ -960,10 +818,7 @@ export default function Viewer({ blob, label }: Props) {
       <button disabled={!archReady} onClick={()=>{const w={...wallDraft};if(archSnap)for(const k of ['x','z','endX','endZ'] as const)w[k]=Math.round(w[k]*20)/20;if(angleSnap){const l=wallLength(w),a=Math.round(Math.atan2(w.endZ-w.z,w.endX-w.x)/(Math.PI/12))*Math.PI/12;w.endX=w.x+l*Math.cos(a);w.endZ=w.z+l*Math.sin(a)}if(endpointSnap){for(const p of walls.filter(p=>p.id!==w.id&&p.level===w.level))for(const [x,z] of [[p.x,p.z],[p.endX,p.endZ]]){if(Math.hypot(w.x-x,w.z-z)<.1){w.x=x;w.z=z}if(Math.hypot(w.endX-x,w.endZ-z)<.1){w.endX=x;w.endZ=z}}}void persistWalls([...walls.filter(p=>p.id!==w.id),w])}}>Save wall</button>
       <button onClick={()=>setWallDraft({...newWall(),level:archLevel})}>New wall</button>
       {walls.filter(w=>w.level===archLevel).map(w=><div key={w.id}>{wallLength(w).toFixed(2)} m wall · {w.openings.length} openings <button onClick={()=>setWallDraft(w)}>Edit</button><button disabled={!archReady} onClick={()=>{if(confirm('Remove wall?'))void persistWalls(walls.filter(p=>p.id!==w.id))}}>Remove</button></div>)}
-      <svg ref={planRef} onClick={e=>{if(!planDraw||!planRef.current)return;const svg=planRef.current,m=svg.getScreenCTM();if(!m)return;const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const q=p.matrixTransform(m.inverse());const point:[number,number]=[q.x,q.y];if(!planStart)setPlanStart(point);else{setWallDraft({...newWall(),level:archLevel,x:planStart[0],z:planStart[1],endX:point[0],endZ:point[1]});setPlanStart(null);setPlanDraw(false)}}} viewBox="-10 -10 20 20" style={{width:'100%',background:'#e8e8e8'}}>{walls.filter(w=>w.level===archLevel).map(w=><g key={w.id} onClick={()=>{if(!planDraw)setWallDraft(w)}}><line x1={w.x} y1={w.z} x2={w.endX} y2={w.endZ} stroke="#334155" strokeWidth={Math.max(w.thickness,.08)}/>{w.openings.map(o=><line key={o.id} x1={w.x+(w.endX-w.x)*o.offset/wallLength(w)} y1={w.z+(w.endZ-w.z)*o.offset/wallLength(w)} x2={w.x+(w.endX-w.x)*(o.offset+o.width)/wallLength(w)} y2={w.z+(w.endZ-w.z)*(o.offset+o.width)/wallLength(w)} stroke="#38bdf8" strokeWidth={Math.max(w.thickness,.08)}/>)}</g>)}</svg>
-      <button onClick={()=>{setPlanDraw(v=>!v);setPlanStart(null)}}>{planDraw?'Cancel drawing':'Draw wall on plan'}</button>
-      {planDraw&&<small>{planStart?'Tap end point':'Tap start point'}; review dimensions and save wall.</small>}
-      <button onClick={()=>{if(planRef.current)downloadExport(new Blob([new XMLSerializer().serializeToString(planRef.current)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
+      <button disabled={mode!=='overhead'} onClick={()=>{const svg=container.current?.parentElement?.querySelector<SVGSVGElement>('.plan-drawing');if(svg)downloadExport(new Blob([serializeFloorPlan(svg)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
       <button onClick={()=>void exportGeometry()}>Export visible 3D GLB</button>
       <button onClick={()=>downloadExport(new Blob([JSON.stringify({walls,spatial,records},null,2)],{type:'application/json'}),'property-records.json')}>Export combined records</button>
       <button onClick={()=>{const quote=(v:unknown)=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ID','Room','Category','Measurements','Verified'],...Object.entries(records).map(([id,r])=>[id,r.room,r.category,r.measurements,r.verified])].map(row=>row.map(quote).join(',')).join('\n');downloadExport(new Blob([csv],{type:'text/csv'}),'components.csv')}}>Export component CSV</button>
@@ -1004,7 +859,8 @@ export default function Viewer({ blob, label }: Props) {
       {added.map(item=><div key={item.id} style={{padding:'8px 0'}}>{item.name} · {item.size.join(' × ')}<button disabled={!addedReady} onClick={()=>{setEditingId(item.id);setNewName(item.name);setNewSize([...item.size]);setNewPosition([...item.position]);setNewRotation(item.rotation||0)}}>Edit</button><button disabled={!addedReady} onClick={()=>{if(window.confirm('Remove this manual component?'))void persistAdded(added.filter(x=>x.id!==item.id))}}>Remove</button></div>)}
       </details>
     </div></section></div>
-    {error && <p className="view-error">{error}</p>}
+    {graphicsError && <div role="status" style={{padding:12}}><p>{graphicsError}</p><button type="button" onClick={()=>changeMode('overhead')}>Open floor plan</button> <button type="button" onClick={()=>setGraphicsAttempt(v=>v+1)}>Retry 3D</button></div>}
+    {error && <p className="view-error" role="alert">{error}</p>}
     <div className="viewer-bottom">{mode==='angled'?<><label><input type="checkbox" checked={originalView} onChange={e=>setOriginalView(e.target.checked)}/> Original geometry</label><label><input type="checkbox" checked={showCeilings} onChange={e=>setShowCeilings(e.target.checked)}/> Ceilings</label><label><input type="checkbox" checked={showFurniture} onChange={e=>setShowFurniture(e.target.checked)}/> Furniture</label><span className="hint"><Move size={14}/> Drag to orbit · Pinch to zoom</span></>:<span className="hint"><Move size={14}/> Drag to pan · Scroll / pinch to zoom · Arrow keys / WASD · + / − · 0 to fit</span>}</div>
   </section>
 }

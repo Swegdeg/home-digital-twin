@@ -23,6 +23,7 @@ on conflict (id) do update set public = false;
 drop policy if exists "owner select models" on storage.objects;
 drop policy if exists "owner insert models" on storage.objects;
 drop policy if exists "owner delete models" on storage.objects;
+drop policy if exists "owner update models" on storage.objects;
 create policy "owner select models" on storage.objects
   for select to authenticated
   using (bucket_id = 'house-models' and public.is_allowed_user()
@@ -34,6 +35,12 @@ create policy "owner insert models" on storage.objects
 create policy "owner delete models" on storage.objects
   for delete to authenticated
   using (bucket_id = 'house-models' and public.is_allowed_user()
+    and (storage.foldername(name))[1] = (select auth.uid())::text);
+create policy "owner update models" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'house-models' and public.is_allowed_user()
+    and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'house-models' and public.is_allowed_user()
     and (storage.foldername(name))[1] = (select auth.uid())::text);
 
 -- IMPORTANT: Once you create your login account in Authentication > Users,

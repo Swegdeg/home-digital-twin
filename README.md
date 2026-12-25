@@ -39,3 +39,7 @@ The Supabase **publishable** browser key is safe to embed in web code; it is not
 - Three.js GLB viewer with orbit, pan, zoom, fullscreen and named ceiling/furniture toggles
 
 Next: floor-specific navigation, semantic object mapping, measurement annotation, editing, renovation variants, additional room scans and owner-managed media.
+
+## Ongoing development
+
+See DEVELOPMENT_PROGRESS.md for the latest completed work, limitations and exact next task; ROADMAP.md and SPECIFICATION.md retain the full development scope. ARCHITECTURE.md describes storage compatibility and coordinate assumptions. Run npm test, npm run typecheck, npm run build, and npm run test:e2e (install Playwright Chromium first). Supabase changes are documented in supabase/MIGRATIONS.md and are never applied automatically.

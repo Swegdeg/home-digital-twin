@@ -136,6 +136,7 @@ function PropertyOverview({uid,models,onModel,onNavigate}:{uid:string;models:Mod
 const MAX_BYTES = 50 * 1024 * 1024
 export default function App() {
   const currentUser = useRef<string | null>(null)
+  const modelRequest = useRef(0)
   const [session, setSession] = useState<Session | null>(null)
   const [booting, setBooting] = useState(true)
   const [allowed, setAllowed] = useState(false)
@@ -156,6 +157,7 @@ export default function App() {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       const id = next?.user.id ?? null
       if (currentUser.current !== id) {
+        modelRequest.current++
         currentUser.current = id
         setAllowed(false); setChecking(Boolean(id)); setBlob(null); setActive(null); setModels([]); setMessage('')
       }
@@ -193,9 +195,10 @@ export default function App() {
     setBusy(false)
   }
   async function load(model: Model) {
+    const request = ++modelRequest.current
     setMessage(''); setActive(model); setBlob(null);setOverviewOpen(false);setIssuesOpen(false);setSystemsOpen(false);setMaterialsOpen(false)
     const { data, error } = await supabase.storage.from(BUCKET).download(model.path)
-    if (currentUser.current !== model.path.split('/')[0]) return
+    if (request !== modelRequest.current || currentUser.current !== model.path.split('/')[0]) return
     if (error || !data) { setMessage('Model could not be downloaded. Check storage permissions.'); return }
     setBlob(data)
     setSidebar(false)
