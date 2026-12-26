@@ -19,3 +19,4 @@
 - Enforced self-contained GLB validation for scan/product/overlay uploads and routed overlay/product loading through the shared safe parser and texture-aware disposal.
 - Deferred loading the modeling workspace until a model is opened; reduced initial JavaScript from ~1.23 MB to ~480 kB before gzip.
 - Added private interrupted-save recovery drafts, immutable architectural history, concurrent/legacy-client conflict detection, reviewed resolution and restoration, and unsaved/saving/saved/error indicators.
+- Added private architectural backup download, scope/schema/graph validation, geometry previews and reviewed restore into a new saved version.

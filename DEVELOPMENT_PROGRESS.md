@@ -4,12 +4,12 @@
 Phase 0 technical reliability/shared data architecture; initial Phase 3 primary-plan editing workflow also implemented. The full multi-phase specification remains unfinished. Resume autonomously from the exact next task.
 
 ## Current task
-Architecture recovery/revision persistence is implemented and undergoing final release checks; next work is portable architectural backups and validated restore.
+Architecture recovery/revision persistence is merged and deployed. Architectural backup/restore is implemented and undergoing release checks; shared scene identity is next.
 
 ## Completed and tested
 - Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
 - Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
-- Established locked dependencies, 59 unit/integration tests, and 12 real Chrome browser scenarios.
+- Established locked dependencies, 69 unit/integration tests, and 15 real Chrome browser scenarios.
 - GLB parsing works without WebGL; floor plan selection and property tools remain available.
 - Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
 - Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
@@ -22,7 +22,7 @@ Architecture recovery/revision persistence is implemented and undergoing final r
 - Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
 
 ## Validation results
-59 Vitest tests pass. TypeScript and production build pass. Twelve Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
+69 Vitest tests pass. TypeScript and production build pass. Fifteen Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
 
 ## Published commits and deployment
 PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206. Pages run 51734262313 succeeded.
@@ -43,10 +43,12 @@ Published foundation commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, 
 - Safari/Firefox/LibreWolf and physical-device validation remain outstanding.
 
 ## Exact next task
-Finish release checks and publish the architectural persistence work on development/persistence-continuation. New repository module and ten deterministic core tests pass; UI integration adds recover/resolve/history/status and twelve real-browser cases (including reload and stale-tab workflows). Preserve legacy baseline files. After CI/merge/Pages verification, implement validated architectural backup export and previewed restore into a new immutable revision, then advance shared scene identity work.
+Publish the validated backup/restore milestone on development/architecture-backups, inspect CI, merge and verify Pages. Then add scan-scoped durable source identifiers derived from GLTF node/mesh/primitive associations, retaining legacy F1-M-### survey aliases. Build a shared entity index used by 2D selection and 3D lookup; add synthetic reload/traversal-order regressions without changing original scans or renaming stored survey files. Continue shared data architecture and dynamic room/level relationships.
 
 ## Current session evidence
-Fetched main before editing: continuation branch was 0 commits behind and 1 tracker commit ahead of origin/main (223300ff). Baseline 48 tests passed. New tests cover interrupted commits, concurrent forks, stale drafts, old-client writes, scope/schema validation, malformed/cyclic history, auth loss, cleanup failures and pagination. No production data was accessed, and no database migrations ran. Private journal writes require connectivity; a fully offline failure before queue confirmation remains in-memory only. All writes are immutable; no last-writer-wins manifest is used.
+Started on development/persistence-continuation, verified 0 behind/1 tracker commit ahead of latest main. Baseline 48 tests passed. PR #3 merged as 4480f5786ead35a8722f5ac00aa0d3017911d5ee; code commit 681a379b (local equivalent 7f1172e). Push/PR CI and Pages run 51986393588 succeeded. Live Chrome smoke: HTTP 200, entry index-CN_2hQu5.js, no runtime errors, no modeling bundle at sign-in.
+
+The backup milestone passes 69 unit/integration tests and 15 browser scenarios. Tests cover complete/snapshot-only JSON round-trips; owner/scan/schema/head mismatch, malformed graphs and pending records; browser download/preview/restore after undo; history retention; wrong-scope rejection before writes. No production private data or SQL migrations were accessed. Fully offline edits before private queue acknowledgement remain in memory.
 
 ## Host toolchain notes
 This Windows session has node on PATH from the bundled runtime, but npm is not on PATH. A temporary npm CLI was unpacked at $env:TEMP/home-twin-npm/package/bin/npm-cli.js; run node with that path for npm commands, or use a standard Node 22/npm installation. Playwright used installed Chrome with PLAYWRIGHT_CHANNEL=chrome. CI installs bundled Chromium normally. Tooling helpers and browser artifacts are not committed.
