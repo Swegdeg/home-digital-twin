@@ -1621,3 +1621,7 @@ PRs #1 and #2 are merged and deployed. GitHub Pages run 51735083273 passed unit,
 
 - Tested: architectural backup export (with history or current snapshot only), validated scope/schema/graph import, preview/review and restore as a new private revision. This is architecture-only portability, not a full property backup.
 - In progress: shared scene identity and legacy survey compatibility adapters.
+
+- Tested: scan source IDs based on unchanged GLTF node/mesh/primitive references, shared plan/3D lookup, legacy survey alias compatibility and additive entity metadata; synthetic reparse/reordering/duplicate-instance regressions pass.
+- Not started: cross-scan/re-export identity correspondence; source IDs intentionally remain scoped to exact original bytes.
+- In progress: shared property/level/room relationships and removal of hardcoded room/level choices.

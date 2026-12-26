@@ -6,7 +6,7 @@ export const validProduct=(p:ProductSpec)=>[p.width,p.height,p.depth].every(n=>N
 export type Added = {rotation?:number;id:string; name:string; size:[number,number,number]; position:[number,number,number]}
 export type Correction = {rotation?:number;offset:[number,number,number]; scale:[number,number,number]; hidden:boolean}
 export const defaultCorrection = ():Correction => ({offset:[0,0,0],scale:[1,1,1],hidden:false})
-export type Survey = {wallLink?:{wallId:string;face:'a'|'b'};proposedPaint?:PaintAssignment;productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
+export type Survey = {entityId?:string;wallLink?:{wallId:string;face:'a'|'b'};proposedPaint?:PaintAssignment;productSpec?:ProductSpec;correction?:Correction;material?:string; finish?:string; existingColor?:string; product?:string;room:string; category:string; measurements:string; condition:string; notes:string; verified:boolean}
 export const blank = ():Survey => ({room:'',category:'',measurements:'',condition:'Unknown',notes:'',verified:false})
 
 const record=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value)
@@ -26,6 +26,7 @@ export function parseSurvey(value:unknown,fallbackCategory=''):Survey {
  const result={...blank(),category:fallbackCategory,...value}
  if(!['room','category','measurements','condition','notes'].every(key=>string(result[key as keyof typeof result])))throw invalid()
  if(typeof result.verified!=='boolean'||['material','finish','existingColor','product'].some(key=>value[key]!==undefined&&!string(value[key])))throw invalid()
+ if(value.entityId!==undefined&&!identifier(value.entityId))throw invalid()
  if(value.proposedPaint!==undefined&&!paint(value.proposedPaint))throw invalid()
  if(value.productSpec!==undefined&&!productValid(value.productSpec))throw invalid()
  if(value.wallLink!==undefined&&(!record(value.wallLink)||!identifier(value.wallLink.wallId)||!['a','b'].includes(String(value.wallLink.face))))throw invalid()
