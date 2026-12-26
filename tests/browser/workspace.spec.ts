@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test'
 import {installSyntheticStorage} from './syntheticStorage'
+import {readFile} from 'node:fs/promises'
 test('signed-out shell does not load the modeling workspace',async({page})=>{
  const requests:string[]=[]
  page.on('request',request=>requests.push(request.url()))
@@ -71,4 +72,35 @@ test('reviews a stale tab draft without overwriting another tab’s saved versio
  await expect(recover).toHaveCount(0)
  expect([...backend.files.keys()].filter(p=>p.includes('/architecture-history-v1/'))).toHaveLength(2)
  await other.close()
+})
+
+test('downloads, previews and restores an architectural backup without overwriting history',async({page,context})=>{
+ const backend=await installSyntheticStorage(context)
+ await page.goto('/home-digital-twin/tests/browser/harness.html')
+ await page.getByRole('button',{name:'Draw wall',exact:true}).click()
+ const plan=page.locator('.plan-drawing')
+ await plan.click({position:{x:100,y:100}});await plan.click({position:{x:200,y:100}})
+ await expect(page.getByText('Wall saved privately. Choose another start point.')).toBeVisible()
+ await page.getByText('Architectural backup and restore',{exact:true}).click()
+ const downloading=page.waitForEvent('download')
+ await page.getByRole('button',{name:'Download architectural backup'}).click()
+ const download=await downloading
+ const bytes=await readFile((await download.path())!)
+ expect(JSON.parse(bytes.toString()).kind).toBe('home-digital-twin-architecture')
+ await page.getByRole('button',{name:'Undo architecture'}).click()
+ await expect(page.locator('.plan-arch')).toHaveCount(0)
+ const input=page.getByLabel('Preview architectural backup')
+ await input.setInputFiles({name:'synthetic-backup.json',mimeType:'application/json',buffer:bytes})
+ await expect(page.getByText(/Backup validated/)).toBeVisible()
+ const saved=()=>[...backend.files.keys()].filter(p=>p.includes('/architecture-history-v1/')).length
+ expect(saved()).toBe(2)
+ await expect(page.getByRole('button',{name:'Restore backup snapshot'})).toBeDisabled()
+ await page.getByLabel('I reviewed this backup snapshot and want to restore it as a new version.').check()
+ await page.getByRole('button',{name:'Restore backup snapshot'}).click()
+ await expect(page.locator('.plan-arch')).toHaveCount(1)
+ expect(saved()).toBe(3)
+ const invalid={...JSON.parse(bytes.toString()),scope:'other-owner/surveys/other-scan'}
+ await input.setInputFiles({name:'wrong-scope.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(invalid))})
+ await expect(page.getByText(/Invalid architectural backup or different owner\/scan/)).toBeVisible()
+ expect(saved()).toBe(3)
 })

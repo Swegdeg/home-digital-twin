@@ -1618,3 +1618,6 @@ PRs #1 and #2 are merged and deployed. GitHub Pages run 51735083273 passed unit,
 - In progress: release verification; architectural backup portability and shared scene IDs.
 - Not started: durable offline-before-queue recovery and recovery/versioning of other mutable record types.
 - Requires user validation: real Supabase policies and cross-device private record access; physical devices.
+
+- Tested: architectural backup export (with history or current snapshot only), validated scope/schema/graph import, preview/review and restore as a new private revision. This is architecture-only portability, not a full property backup.
+- In progress: shared scene identity and legacy survey compatibility adapters.

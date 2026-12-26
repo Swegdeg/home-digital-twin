@@ -11,6 +11,7 @@ export type ArchitectureRevision = {
   parents:string[]; legacyBase:ArchWall[]; walls:ArchWall[]
 }
 export type ArchitectureSnapshot = {
+  scope:string;
   legacy:ArchWall[]; revisions:ArchitectureRevision[]; heads:ArchitectureRevision[]
   pending:ArchitectureRevision[]; walls:ArchWall[]; conflict:boolean; token:string
 }
@@ -80,27 +81,14 @@ export class ArchitectureRepository {
     const [legacyNames,revisions,drafts]=await Promise.all([this.names(this.scope),this.records(this.revisionsFolder),this.records(this.pendingFolder)])
     const legacy=legacyNames.includes('architecture-v1.json')?parseWalls(await this.read(this.scope+'/architecture-v1.json')):[]
     const byId=new Map(revisions.map(r=>[r.id,r]))
-    if(byId.size!==revisions.length)throw Error('Duplicate architecture revisions')
-    const children=new Map<string,string[]>(),remaining=new Map<string,number>()
-    for(const r of revisions){
-      remaining.set(r.id,r.parents.length)
-      for(const parent of r.parents){
-        if(!byId.has(parent))throw Error('Architecture history is incomplete; refresh before editing')
-        children.set(parent,[...(children.get(parent)||[]),r.id])
-      }
-    }
-    const queue=revisions.filter(r=>!r.parents.length).map(r=>r.id)
-    for(let i=0;i<queue.length;i++)for(const child of children.get(queue[i])||[]){
-      const count=remaining.get(child)!-1;remaining.set(child,count);if(!count)queue.push(child)
-    }
-    if(queue.length!==revisions.length)throw Error('Architecture history contains a cycle')
-    const heads=revisions.filter(r=>!children.has(r.id)).sort((a,b)=>a.id.localeCompare(b.id))
+    const heads=revisionHeads(revisions)
+    if(drafts.some(r=>r.parents.some(parent=>!byId.has(parent))))throw Error('Recovery draft history is incomplete; refresh before editing')
     const conflict=heads.length>1||heads.some(r=>!sameWalls(r.legacyBase,legacy))
     const pending=drafts.filter(r=>!byId.has(r.id))
     // Never choose one conflicting branch based on its timestamp.
     const walls=!conflict&&heads.length===1?heads[0].walls:legacy
     const token=stableJson({legacy,heads:heads.map(r=>r.id)})
-    return {legacy,revisions,heads,pending,walls,conflict,token}
+    return {scope:this.scope,legacy,revisions,heads,pending,walls,conflict,token}
   }
   private async put(folder:string,record:ArchitectureRevision):Promise<void> {
     parseRevision(record,this.scope)
@@ -142,4 +130,23 @@ export function architectureDiff(before:ArchWall[],after:ArchWall[]) {
     changed:after.filter(w=>old.has(w.id)&&!sameWalls([old.get(w.id)!],[w])).length,
     removed:before.filter(w=>!next.has(w.id)).length,
   }
+}
+
+export function revisionHeads(revisions:ArchitectureRevision[]):ArchitectureRevision[] {
+  const byId=new Map(revisions.map(r=>[r.id,r]))
+  if(byId.size!==revisions.length)throw Error('Duplicate architecture revisions')
+  const children=new Map<string,string[]>(),remaining=new Map<string,number>()
+  for(const r of revisions){
+    remaining.set(r.id,r.parents.length)
+    for(const parent of r.parents){
+      if(!byId.has(parent))throw Error('Architecture history is incomplete; refresh before editing')
+      children.set(parent,[...(children.get(parent)||[]),r.id])
+    }
+  }
+  const queue=revisions.filter(r=>!r.parents.length).map(r=>r.id)
+  for(let i=0;i<queue.length;i++)for(const child of children.get(queue[i])||[]){
+    const count=remaining.get(child)!-1;remaining.set(child,count);if(!count)queue.push(child)
+  }
+  if(queue.length!==revisions.length)throw Error('Architecture history contains a cycle')
+  return revisions.filter(r=>!children.has(r.id)).sort((a,b)=>a.id.localeCompare(b.id))
 }
