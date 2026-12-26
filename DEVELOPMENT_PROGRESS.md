@@ -1,54 +1,45 @@
 # Development progress
 
-## Current phase
-Phase 0 technical reliability/shared data architecture; initial Phase 3 primary-plan editing workflow also implemented. The full multi-phase specification remains unfinished. Resume autonomously from the exact next task.
+## Current phase and status
+Phase 0 shared data architecture and persistence integrity remain in progress. Initial Phase 3 plan editing also works. The complete multi-phase specification is not finished. Resume autonomously from the exact next task.
 
-## Current task
-Architecture recovery/revision persistence is merged and deployed. Architectural backup/restore is merged and deployed. Shared source identity is implemented and undergoing release checks; dynamic room/level relationships are next.
+## Completed this session
+Started on development/persistence-continuation; fetched main and verified the branch was 0 commits behind/1 tracker commit ahead of origin/main. Baseline: 48 unit/integration tests and 6 browser scenarios. Advanced through three implementation/release milestones:
 
-## Completed and tested
-- Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
-- Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
-- Established locked dependencies, 74 unit/integration tests, and 18 real Chrome browser scenarios.
-- GLB parsing works without WebGL; floor plan selection and property tools remain available.
-- Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
-- Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
-- Extracted shared wall/room geometry and validation; covered synthetic cabinet half-wall and malformed geometry.
-- Primary-plan wall drawing with preview/grid/endpoint/angle snapping; private writes; successful-save undo/redo; failed-write draft recovery; save/reload regression.
-- Standalone active-plan SVG export with computed styles/measurements and no draft geometry.
-- Cached blob fingerprints without changing existing private record paths.
-- Prevented out-of-order model downloads from replacing newer selected scans.
-- Prepared owner-scoped Storage UPDATE policy and additive migration instructions, not applied to any backend.
-- Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
+1. Private interrupted-write recovery and immutable architectural versions. Architecture saves queue a private draft, verify expected legacy/head state, create a revision and clean up pending files. Reload and stale-tab recovery, concurrent fork detection, reviewed resolution, history restoration, status indicators and unsaved-draft warnings are integrated.
+2. Architectural backup export and validated restore. Optional full architectural history or standalone current snapshot; owner/scan/schema/graph checks; preview and explicit review before appending one selected snapshot as a new revision. Existing history and source scans remain intact. Backups exclude scans/photos/surveys and are not full property backups; 50 MB limit.
+3. Shared source identity for original scan components. GLTF node/mesh/primitive references plus exact source fingerprint map stable IDs and F1-M-### aliases to the same runtime mesh. Plan selection and 3D inspection use this index; new survey writes add entityId while preserving legacy paths. CSV appends Entity ID after the existing columns. Duplicate names, shared instances, display-tree reorder and reload are tested; missing source associations are explicitly legacy fallbacks.
 
-## Validation results
-74 Vitest tests pass. TypeScript and production build pass. Eighteen Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
+## Test results
+74 unit/integration tests pass; TypeScript and production build pass. Eighteen real Chrome browser scenarios pass across desktop 1440x900, iPhone 13 portrait emulation 390x664, and mobile landscape 844x390, with WebGL disabled. They test login lazy loading, plan navigation/drawing/undo/redo, interrupted-save reload/recovery, stale-tab review, real backup download/preview/restore, and source-ID selection with legacy survey writes/reload.
 
-## Published commits and deployment
-PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206. Pages run 51734262313 succeeded.
+New core tests cover private immutable revisions, concurrent branches, old-client legacy writes, auth loss, scope/schema mismatch, malformed/missing/cyclic history, journal cleanup errors, pagination, backup validation, genuine multi-primitive/shared-instance GLBs, reordered scene trees, and rejection of app-owned IDs injected in GLB extras. All fixtures and backend adapters are synthetic. These results do not certify live Supabase policies, real private scans, Safari/Firefox, physical devices or real GPU interaction.
 
-PR #2: https://github.com/Swegdeg/home-digital-twin/pull/2 merged as 223300ff04bfb354d962361c106a3e5fab0c3cd7. Latest push and PR checks passed at 7d8a129aaaa1f5d8c83578d2ace68f204be1b56a; Pages run 51735083273 succeeded, including 48 unit/integration tests and six browser scenarios.
+Initial JS remains ~480 kB before gzip. Deferred Viewer is ~767 kB and still triggers the known large-chunk warning. Browser workers are capped at 4 locally/2 in CI to reduce contention.
 
-Production browser smoke check: HTTP 200; entry /home-digital-twin/assets/index-CoaeChD4.js; no page runtime errors; modeling bundle not requested by the sign-in screen. Viewport 390x844 in installed headless Chrome. This does not validate authenticated private data. Screenshot is local and ignored: test-results/production-login.png.
+## Commits and deployments
+- PR #3 https://github.com/Swegdeg/home-digital-twin/pull/3: implementation 681a379b3d82831efc09d45c3141e0ddb5fc6904; merged as 4480f5786ead35a8722f5ac00aa0d3017911d5ee. Push/PR CI passed; Pages run 51986393588 succeeded. Live Chrome: HTTP 200, index-CN_2hQu5.js, no runtime errors, no modeling bundle on sign-in.
+- PR #4 https://github.com/Swegdeg/home-digital-twin/pull/4: implementation 190da682048b0e0ad14aeef84fa0326a3836ec9b; merged as 649e9b3564e30cc38053c1cd6b2dc992bb2b727c. Push/PR CI passed; Pages run 51987149616 succeeded. Live Chrome: HTTP 200, index-MEDdIrDM.js, no runtime errors.
+- PR #5 https://github.com/Swegdeg/home-digital-twin/pull/5: implementation f6e0705276c22ea88a89995feaacfa46d1e14d97; merged as af6be22780cdf0940b6629e6ddb7f1f48eb79253. Push/PR CI passed. Pages run 51988117844 succeeded, including all unit/build/browser checks. Live Chrome: HTTP 200, index-CWf2NA5u.js, no runtime errors, no modeling bundle at sign-in.
 
-Published foundation commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, deb3e1c6, 5fb11a78, afe21687. Validation/performance commits: eb66ebbf, 7fd0053b, 7d8a129a. Original local equivalents remain in Git history/reflogs and development/technical-foundation. Local Git lacks HTTPS push credentials; connected GitHub tools published matching Git trees and logical commits. Fetch/rebase aligned active branches without force-pushing. Resume branch: development/persistence-continuation, based on latest deployed main.
+All application commits are merged. Local main was fast-forwarded to latest origin/main without rewriting history. Continuation branch: development/room-registry-continuation, based on af6be227. Local Git has no HTTPS push credentials; connected GitHub tools publish identical trees/logical commits, followed by fetch/rebase alignment. No force pushes or protection bypasses.
 
-## Blockers and limitations
-- Live Supabase administrative access is unavailable. Review/apply the additive UPDATE policy in a non-production project and run owner/non-owner/anonymous tests before production use. See supabase/MIGRATIONS.md.
-- Session undo/redo is bounded to 50 changes; immutable architectural versions now persist separately across reload.
-- Architecture recovery/versioning/conflict review is implemented. Automatic draft saving, recovery for other record types, unified schema migrations, durable shared scene IDs, design variants and renovation management remain unfinished.
-- Original uploads and private records remain unchanged except explicit user saves. No private property data or scans are committed.
-- Original scan identifiers and JSON paths remain compatible. No database migrations were executed.
-- Shared GLB validation now covers product/overlay uploads and parsing as well as primary scans.
-- Safari/Firefox/LibreWolf and physical-device validation remain outstanding.
+## Persistence compatibility and privacy
+Original GLB bytes and existing survey filenames/IDs are unchanged. architecture-v1.json is an untouched legacy baseline; create-only schema-v1 envelopes live in <owner>/surveys/<fingerprint>/architecture-pending-v1 and architecture-history-v1. The adapter needs existing SELECT/INSERT/DELETE ownership policies, not UPDATE. Other mutable surveys still need the previously documented owner-scoped UPDATE policy if absent. No database migrations or production private records were accessed. No private records are cached in localStorage/IndexedDB or committed to Git.
+
+Recovery requires a confirmed private queue write; a fully offline failure before acknowledgement remains in-memory and the UI asks the user to retain the page. Concurrent saves can acknowledge before another writer arrives; later refresh/next save detects preserved branches. This is not globally serialized storage or tamper-proof history against an authorized owner. Older app builds cannot read new revision files; their legacy writes are detected. Full snapshot history grows storage/download cost; indexing/compaction remain future work.
+
+## Blockers and unfinished work
+- Live Supabase administrative access/private scan/device testing unavailable. No policy changes were executed; do not weaken restrictions to unblock a feature.
+- Automatic saving of numeric/partial drafts, durable offline-before-queue recovery and recovery/versioning for other mutable record types are unfinished.
+- Full property/building/level/room/component relationship model and schema migrations remain unfinished. Scan source IDs do not establish correspondence across changed/re-exported source files.
+- Hardcoded room/level choices, dynamic room relationships, design variants, broader materials, renovation management, full property backups and remaining specification phases remain actionable.
+- Physical devices, Safari/Firefox/LibreWolf and real GPU regression testing remain outstanding.
 
 ## Exact next task
-Publish shared source identity on development/shared-scene-identity, inspect CI, merge and verify Pages. Then replace hardcoded room/level choices with registries derived from spatial rooms, levels and existing legacy survey/checklist records. Preserve unknown boundaries and ambiguous room associations as unverified; add room/level IDs without renaming existing survey files. Implement and test create/rename/assignment/reload workflows using synthetic fixtures. Continue the complete shared architectural data model afterward.
+Replace hardcoded room/level choices in src/Viewer.tsx with shared registries derived from spatial rooms/elevations, wall surfaces, and existing survey/checklist records. Keep legacy names and files compatible; add optional durable room/level relationships without inventing boundaries or resolving ambiguous names silently. Rooms without documented polygons/levels must remain unknown/unverified. Add create/rename/assignment/reload tests using synthetic fixtures, verify 2D/3D synchronization, then run all checks and publish through the existing workflow. Continue automatic private draft saving and the remaining unified data model afterward.
 
-## Current session evidence
-Started on development/persistence-continuation, verified latest main. Baseline 48 tests passed. PR #3 merged as 4480f5786ead35a8722f5ac00aa0d3017911d5ee; Pages run 51986393588 succeeded and live Chrome returned HTTP 200, entry index-CN_2hQu5.js, no runtime errors. PR #4 merged as 649e9b3564e30cc38053c1cd6b2dc992bb2b727c; Pages run 51987149616 succeeded and live entry index-MEDdIrDM.js returned HTTP 200 without runtime errors. Both releases passed push/PR CI.
+Read SPECIFICATION.md/ROADMAP.md for the full mandate. No new property scans are required.
 
-Latest local shared-identity changes pass 74 unit/integration tests, TypeScript/build and 18 real Chrome scenarios. Source association tests use generated GLBs with duplicate names, multiple primitives and shared instances. Legacy survey filenames and original scan bytes remain unchanged; missing associations use labeled legacy fallbacks. Current deferred Viewer chunk remains ~767 kB. No private records or SQL migrations accessed. Fully offline edits before private queue acknowledgement remain in memory.
-
-## Host toolchain notes
-This Windows session has node on PATH from the bundled runtime, but npm is not on PATH. A temporary npm CLI was unpacked at $env:TEMP/home-twin-npm/package/bin/npm-cli.js; run node with that path for npm commands, or use a standard Node 22/npm installation. Playwright used installed Chrome with PLAYWRIGHT_CHANNEL=chrome. CI installs bundled Chromium normally. Tooling helpers and browser artifacts are not committed.
+## Host tooling
+Node is on PATH from the bundled runtime; npm is not. Temporary npm CLI: $env:TEMP/home-twin-npm/package/bin/npm-cli.js, invoked with node. Playwright uses installed Chrome with PLAYWRIGHT_CHANNEL=chrome; CI installs Chromium. Helpers/manifests are temporary, browser artifacts ignored. None contain private production records.

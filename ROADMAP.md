@@ -1625,3 +1625,7 @@ PRs #1 and #2 are merged and deployed. GitHub Pages run 51735083273 passed unit,
 - Tested: scan source IDs based on unchanged GLTF node/mesh/primitive references, shared plan/3D lookup, legacy survey alias compatibility and additive entity metadata; synthetic reparse/reordering/duplicate-instance regressions pass.
 - Not started: cross-scan/re-export identity correspondence; source IDs intentionally remain scoped to exact original bytes.
 - In progress: shared property/level/room relationships and removal of hardcoded room/level choices.
+
+## Verified continuation release state
+
+PRs #3, #4 and #5 are merged and deployed. Latest merge af6be22780cdf0940b6629e6ddb7f1f48eb79253 passed Pages run 51988117844. Production login smoke: HTTP 200, index-CWf2NA5u.js, no page errors and deferred modeling bundle. Current totals: 74 unit/integration tests and 18 real Chrome browser scenarios. Resume development/room-registry-continuation for dynamic room/level registries; Phase 0 and the complete specification remain in progress.
