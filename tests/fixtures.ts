@@ -11,7 +11,12 @@ export function glb(json:unknown,binary?:Uint8Array):ArrayBuffer {
  if(binary){header.setUint32(20+jsonLength,binaryLength,true);header.setUint32(24+jsonLength,0x004e4942,true);new Uint8Array(bytes,28+jsonLength,binaryLength).set(binary)}
  return bytes
 }
-export function syntheticScan():ArrayBuffer {
+export function syntheticScan(name='Synthetic Floor',extras?:Record<string,unknown>):ArrayBuffer {
  const vertices=new Float32Array([0,0,0,4,0,0,0,0,3])
- return glb({asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name:'Synthetic Floor'}],meshes:[{primitives:[{attributes:{POSITION:0}}]}],buffers:[{byteLength:36}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36}],accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[0,0,0],max:[4,0,3]}]},new Uint8Array(vertices.buffer))
+ return glb({asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0,name,extras}],meshes:[{primitives:[{attributes:{POSITION:0}}]}],buffers:[{byteLength:36}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36}],accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[0,0,0],max:[4,0,3]}]},new Uint8Array(vertices.buffer))
+}
+
+export function syntheticInstancedScan():ArrayBuffer {
+ const vertices=new Float32Array([0,0,0,4,0,0,0,0,3])
+ return glb({asset:{version:'2.0'},scene:0,scenes:[{nodes:[0,1]}],nodes:[{mesh:0,name:'Synthetic duplicate'},{mesh:0,name:'Synthetic duplicate',translation:[5,0,0]}],meshes:[{primitives:[{attributes:{POSITION:0}},{attributes:{POSITION:0}}]}],buffers:[{byteLength:36}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36}],accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3',min:[0,0,0],max:[4,0,3]}]},new Uint8Array(vertices.buffer))
 }

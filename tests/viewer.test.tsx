@@ -56,9 +56,17 @@ describe('WebGL-independent floor plan',()=>{
   expect(screen.getByText(/3D graphics are unavailable/)).toBeTruthy()
   const shape=view.container.querySelector('.plan-object')
   expect(shape).toBeTruthy()
+  const entityId=shape!.getAttribute('data-plan-id')!
+  expect(entityId).toMatch(/^scan:/)
   fireEvent.pointerDown(shape!,{button:0,clientX:10,clientY:10})
   fireEvent.pointerUp(shape!,{button:0,clientX:10,clientY:10})
   await screen.findByText('Selected object: Synthetic Wall')
+  expect(shape!.classList.contains('selected')).toBe(true)
+  await waitFor(()=>expect((screen.getByRole('button',{name:'Save survey'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button',{name:'Save survey'}))
+  await screen.findByText('Saved privately')
+  const path=[...state.files.keys()].find(path=>path.endsWith('/F1-M-001.json'))!
+  expect(JSON.parse(await state.files.get(path)!.text()).entityId).toBe(entityId)
   expect(state.render).not.toHaveBeenCalled()
  })
  it('recovers 3D without a page reload and pauses rendering in floor-plan mode',async()=>{

@@ -104,3 +104,21 @@ test('downloads, previews and restores an architectural backup without overwriti
  await expect(page.getByText(/Invalid architectural backup or different owner\/scan/)).toBeVisible()
  expect(saved()).toBe(3)
 })
+
+test('uses durable source identity in the plan while preserving legacy survey paths',async({page,context})=>{
+ const backend=await installSyntheticStorage(context)
+ await page.goto('/home-digital-twin/tests/browser/harness.html?selection')
+ const object=page.locator('.plan-object').first()
+ await expect(object).toBeVisible()
+ const identity=await object.getAttribute('data-plan-id')
+ expect(identity).toMatch(/^scan:[a-f0-9]{64}:node:0:mesh:0:primitive:0$/)
+ await object.click()
+ await expect(object).toHaveClass(/selected/)
+ await page.getByRole('button',{name:'Save survey',exact:true}).click()
+ await expect(page.getByText('Saved privately',{exact:true})).toBeVisible()
+ const path=[...backend.files.keys()].find(path=>path.endsWith('/F1-M-001.json'))!
+ expect(JSON.parse(backend.files.get(path)!).entityId).toBe(identity)
+ expect(JSON.parse(backend.files.get(path)!).componentId).toBe('F1-M-001')
+ await page.reload()
+ await expect(page.locator('.plan-object').first()).toHaveAttribute('data-plan-id',identity!)
+})

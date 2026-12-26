@@ -1,3 +1,4 @@
+import {ScanSceneIndex,classify} from './model/sceneIndex'
 import ArchitectureBackup from './components/ArchitectureBackup'
 import {useArchitectureStore} from './persistence/useArchitectureStore'
 import {sameWalls} from './persistence/architectureRepository'
@@ -29,10 +30,6 @@ function proceduralProduct(p:ProductSpec){
   else if(['Range','Microwave','Dishwasher'].includes(p.kind)){box(w*.82,h*.45,.004,0,-h*.06,front,dark);box(w*.85,h*.04,.018,0,h*.23,front,body)}
   return g
 }
-const classify = (name:string) => {
-  const rules = [['Joint',/joint/i],['Ceiling',/ceiling/i],['Floor',/floor/i],['Window',/window/i],['Door',/door/i],['Wall',/wall/i],['Cabinet',/cabinet|cupboard/i],['Appliance',/appliance|oven|stove|refrigerator|dishwasher|microwave|washer|dryer/i],['Fixture',/sink|toilet|bathtub|fixture/i],['Furniture',/chair|table|sofa|couch|stool|furniture/i]] as const
-  return rules.find(([,pattern])=>pattern.test(name))?.[0] ?? ''
-}
 interface Props { blob: Blob; label: string }
 
 export default function Viewer({ blob, label }: Props) {
@@ -40,6 +37,7 @@ export default function Viewer({ blob, label }: Props) {
   const controlsRef = useRef<OrbitControls | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
   const modelRef = useRef<THREE.Object3D | null>(null)
+  const sceneIndexRef=useRef<ScanSceneIndex|null>(null)
   const [showCeilings, setShowCeilings] = useState(false)
   const [showFurniture, setShowFurniture] = useState(true)
   const [error, setError] = useState('')
@@ -93,7 +91,7 @@ export default function Viewer({ blob, label }: Props) {
   const [archLevel,setArchLevel]=useState('First floor')
   const [archSnap,setArchSnap]=useState(true)
   const [objects, setObjects] = useState(0)
-  const [selected, setSelected] = useState<{id:string; name:string; dimensions:string} | null>(null)
+  const [selected, setSelected] = useState<{id:string;entityId?:string; name:string; dimensions:string} | null>(null)
   const [records,setRecords] = useState<Record<string,Survey>>({})
   const [dashboardStatus,setDashboardStatus] = useState('Loading survey progress…')
   const [dashboardOpen,setDashboardOpen] = useState(true)
@@ -101,13 +99,13 @@ export default function Viewer({ blob, label }: Props) {
   const [componentSearch,setComponentSearch]=useState('')
   const [unverifiedOnly,setUnverifiedOnly]=useState(false)
   const selectById=(id:string)=>{
-    let found:THREE.Mesh|undefined
-    modelRef.current?.traverse(o=>{if(o instanceof THREE.Mesh&&o.userData.surveyId===id)found=o})
+    let found:THREE.Mesh|undefined=sceneIndexRef.current?.resolve(id)?.mesh
+    modelRef.current?.traverse(o=>{if(!found&&o instanceof THREE.Mesh&&o.userData.surveyId===id)found=o})
     if(!found)return
     const mesh:THREE.Mesh=found
     selectedRef.current=mesh
     const size=new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
-    setSelected({id,name:mesh.name||mesh.parent?.name||'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
+    setSelected({id:String(mesh.userData.surveyId),entityId:mesh.userData.entityId as string|undefined,name:mesh.name||mesh.parent?.name||'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
   }
   const [catalog,setCatalog]=useState<PaintColor[]>([])
   const [catalogStatus,setCatalogStatus]=useState('')
@@ -225,7 +223,7 @@ export default function Viewer({ blob, label }: Props) {
       if (!mesh) {outline.visible=false;setSelected(null); return}
       outline.setFromObject(mesh);outline.visible=true
       const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3())
-      setSelected({id:mesh.userData.surveyId as string,name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
+      setSelected({id:mesh.userData.surveyId as string,entityId:mesh.userData.entityId as string|undefined,name:mesh.name || mesh.parent?.name || 'Unnamed mesh',dimensions:[size.x,size.y,size.z].map(v=>(v*3.28084).toFixed(2)).join(' × ')+' ft (world bounds, assuming meters)'})
       const mat = Array.isArray(mesh.material)?mesh.material[0]:mesh.material
       if ('color' in mat && mat.color instanceof THREE.Color) setColor('#'+mat.color.getHexString())
     }
@@ -256,7 +254,9 @@ export default function Viewer({ blob, label }: Props) {
     void parseScan(blob).then(root => {
       if(disposed){disposeScene(root);return}
       modelRef.current=root
-      setObjects(initializeScan(root))
+      const count=initializeScan(root)
+      sceneIndexRef.current=new ScanSceneIndex(root)
+      setObjects(count)
       scene.add(root)
       root.traverse(o=>{if(/ceiling/i.test(o.name))o.visible=false})
       fit()
@@ -279,6 +279,7 @@ export default function Viewer({ blob, label }: Props) {
       if (host.contains(canvas)) host.removeChild(canvas)
       if(modelRef.current)disposeScene(modelRef.current)
       modelRef.current = null
+      sceneIndexRef.current=null
     }
   }, [blob, graphicsAttempt])
   useEffect(() => {
@@ -633,7 +634,7 @@ export default function Viewer({ blob, label }: Props) {
       parseSurvey(survey)
       const path=await surveyPath(selected.id)
       const bucket=supabase.storage.from(BUCKET)
-      const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})
+      const payload=new Blob([JSON.stringify({...survey,componentId:selected.id,entityId:selected.entityId,scanName:selected.name,scanDimensions:selected.dimensions,updatedAt:new Date().toISOString()})],{type:'application/json'})
       const result=await bucket.upload(path,payload,{upsert:true,contentType:'application/json'})
       if(result.error)throw result.error
       setRecords(previous=>({...previous,[selected.id]:{...survey}}))
@@ -646,7 +647,7 @@ export default function Viewer({ blob, label }: Props) {
   if(mode==='overhead'&&modelRef.current&&objects){
     const root=modelRef.current;root.updateWorldMatrix(true,true)
     const inverse=root.matrixWorld.clone().invert()
-    root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const id=String(o.userData.surveyId),name=o.name||o.parent?.name||id,kind=records[id]?.category||classify(name)||classify(o.parent?.name||'');if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[id]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}if(pts.every(p=>p.every(Number.isFinite)))planItems.push({id,name,kind,points:pts})})
+    root.traverse(o=>{if(!(o instanceof THREE.Mesh)||!o.userData.surveyId)return;const alias=String(o.userData.surveyId),id=sceneIndexRef.current?.resolve(alias)?.id||alias,name=o.name||o.parent?.name||id,kind=records[alias]?.category||classify(name)||classify(o.parent?.name||'');if(!['Wall','Door','Window','Floor','Cabinet','Furniture','Appliance','Fixture'].includes(kind))return;if(records[alias]?.correction?.hidden)return;const g=o.geometry;g.computeBoundingBox();const b=g.boundingBox;if(!b)return;const m=inverse.clone().multiply(o.matrixWorld);const pts:[number,number][]=[];for(const [x,z] of [[b.min.x,b.min.z],[b.max.x,b.min.z],[b.max.x,b.max.z],[b.min.x,b.max.z]]){const p=new THREE.Vector3(x,b.min.y,z).applyMatrix4(m);pts.push([p.x,p.z])}if(pts.every(p=>p.every(Number.isFinite)))planItems.push({id,name,kind,points:pts})})
   }
   const planWalls=walls.filter(w=>w.level===archLevel),planRooms=spatial.rooms.filter(r=>r.level===archLevel)
   const changeMode = (next: 'overhead' | 'angled') => {modeRef.current=next;setMode(next);fitRef.current?.();wakeRenderRef.current?.()}
@@ -710,7 +711,7 @@ export default function Viewer({ blob, label }: Props) {
       <ArchitectureBackup snapshot={architecture.snapshot} busy={architecture.phase==='saving'||architecture.phase==='loading'} onRestore={async walls=>{const saved=await architecture.save(walls);if(saved){setWallHistory({past:[],future:[]});setPlanReset(v=>v+1)}return saved}}/>
     </section>
     <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button><button type="button" disabled={!archReady||!wallHistory.past.length} onClick={()=>void persistWalls(wallHistory.past[wallHistory.past.length-1],'undo')}>Undo architecture</button><button type="button" disabled={!archReady||!wallHistory.future.length} onClick={()=>void persistWalls(wallHistory.future[wallHistory.future.length-1],'redo')}>Redo architecture</button></div>
-    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onDraftChange={setPlanDraftDirty} onCreateWall={async(a,b)=>{
+    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.entityId||selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onDraftChange={setPlanDraftDirty} onCreateWall={async(a,b)=>{
       const wall={...newWall(),level:archLevel,x:a[0],z:a[1],endX:b[0],endZ:b[1]}
       const saved=await persistWalls([...walls,wall])
       if(saved)setWallDraft(wall)
@@ -719,7 +720,7 @@ export default function Viewer({ blob, label }: Props) {
     <div className={"workspace-panel "+(panelExpanded?"expanded":"collapsed")}><button className="sheet-toggle" aria-expanded={panelExpanded} onClick={()=>setPanelExpanded(v=>!v)}>{panelExpanded?"Collapse tools":"Open tools"} · {workspace}</button><nav className="workspace-tabs" aria-label="Model tools">{([['inspect','Inspect'],['rooms','Rooms'],['paint','Paint'],['estimate','Estimate'],['geometry','Build'],['scans','Scans']] as const).map(([id,name])=><button key={id} aria-pressed={workspace===id} onClick={()=>{setWorkspace(id);setPanelExpanded(true)}}>{name}</button>)}</nav><div hidden={workspace!=='inspect'}>
     <div style={{padding:12,borderTop:'1px solid #304657',display:'grid',gap:8}}>
       <strong>{selected?'Selected object: '+selected.name:'Tap an object to inspect it'}</strong>
-      {selected && <><small>{selected.dimensions}</small><label style={{display:'flex',alignItems:'center',gap:12}}>Preview color <input type="color" value={color} onChange={e=>paint(e.target.value)}/></label><small>Temporary preview only. Original scan is unchanged.</small></>}
+      {selected && <><small>{selected.dimensions}</small>{selected.entityId&&<details><summary>Component references</summary><small style={{display:'block',overflowWrap:'anywhere'}}>Source entity: {selected.entityId}</small><small>Existing survey: {selected.id}. {sceneIndexRef.current?.resolve(selected.entityId)?.identityStability==='legacy-fallback'?'Legacy fallback depends on original mesh order.':'Source association is stable for this unchanged scan.'}</small></details>}<label style={{display:'flex',alignItems:'center',gap:12}}>Preview color <input type="color" value={color} onChange={e=>paint(e.target.value)}/></label><small>Temporary preview only. Original scan is unchanged.</small></>}
     </div>
     {selected && <div className="survey-form" style={{padding:12,display:'grid',gap:10,borderTop:'1px solid #304657'}}>
       <strong>Room survey · {selected.id}</strong><small>Category suggested from scan name; confirm or correct it before saving.</small>
@@ -831,7 +832,7 @@ export default function Viewer({ blob, label }: Props) {
       <button disabled={mode!=='overhead'} onClick={()=>{const svg=container.current?.parentElement?.querySelector<SVGSVGElement>('.plan-drawing');if(svg)downloadExport(new Blob([serializeFloorPlan(svg)],{type:'image/svg+xml'}),'floor-plan.svg')}}>Export plan SVG</button>
       <button onClick={()=>void exportGeometry()}>Export visible 3D GLB</button>
       <button onClick={()=>downloadExport(new Blob([JSON.stringify({walls,spatial,records},null,2)],{type:'application/json'}),'property-records.json')}>Export combined records</button>
-      <button onClick={()=>{const quote=(v:unknown)=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ID','Room','Category','Measurements','Verified'],...Object.entries(records).map(([id,r])=>[id,r.room,r.category,r.measurements,r.verified])].map(row=>row.map(quote).join(',')).join('\n');downloadExport(new Blob([csv],{type:'text/csv'}),'components.csv')}}>Export component CSV</button>
+      <button onClick={()=>{const quote=(v:unknown)=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ID','Room','Category','Measurements','Verified','Entity ID'],...Object.entries(records).map(([id,r])=>[id,r.room,r.category,r.measurements,r.verified,sceneIndexRef.current?.resolve(id)?.id||r.entityId||''])].map(row=>row.map(quote).join(',')).join('\n');downloadExport(new Blob([csv],{type:'text/csv'}),'components.csv')}}>Export component CSV</button>
       <button onClick={()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(walls,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='architecture.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Export architecture JSON</button>
       <small role="status">{archStatus}</small>
       </details>

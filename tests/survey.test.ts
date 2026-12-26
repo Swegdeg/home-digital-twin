@@ -3,7 +3,7 @@ import {parseSurvey,parseAdded,parseRoomChecks,blank,emptyProduct} from '../src/
 it('normalizes incomplete legacy surveys without claiming physical verification',()=>{
  expect(parseSurvey({notes:'Synthetic legacy note'},'Wall')).toEqual({...blank(),category:'Wall',notes:'Synthetic legacy note'})
 })
-it.each([null,[],{notes:42},{verified:'true'},{correction:{offset:[0,0],scale:[1,1,1],hidden:false}},{correction:{offset:[0,0,0],scale:[0,1,1],hidden:false}},{wallLink:{wallId:'missing',face:'c'}},{proposedPaint:{hex:'#fff'}},{productSpec:{...emptyProduct(),replace:true}}])('rejects malformed component data: %j',value=>expect(()=>parseSurvey(value)).toThrow(/Invalid component survey/))
+it.each([null,[],{entityId:42},{notes:42},{verified:'true'},{correction:{offset:[0,0],scale:[1,1,1],hidden:false}},{correction:{offset:[0,0,0],scale:[0,1,1],hidden:false}},{wallLink:{wallId:'missing',face:'c'}},{proposedPaint:{hex:'#fff'}},{productSpec:{...emptyProduct(),replace:true}}])('rejects malformed component data: %j',value=>expect(()=>parseSurvey(value)).toThrow(/Invalid component survey/))
 it('preserves valid product drafts and imported metadata',()=>{
  const value={...blank(),productSpec:emptyProduct(),updatedAt:'synthetic timestamp'}
  expect(parseSurvey(value)).toEqual(value)

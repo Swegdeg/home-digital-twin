@@ -20,4 +20,4 @@ supabase.storage.from=()=>({
  upload:async(path:string,blob:Blob,options:unknown)=>request({operation:'upload',path,text:await blob.text(),options}),
  remove:(paths:string[])=>request({operation:'remove',paths}),
 }) as never
-createRoot(document.getElementById('root')!).render(<main style={{padding:8}}><Viewer blob={new Blob([syntheticScan()],{type:'model/gltf-binary'})} label="Synthetic browser scan"/></main>)
+createRoot(document.getElementById('root')!).render(<main style={{padding:8}}><Viewer blob={new Blob([syntheticScan(new URLSearchParams(location.search).has('selection')?'Synthetic Wall':'Synthetic Floor')],{type:'model/gltf-binary'})} label="Synthetic browser scan"/></main>)

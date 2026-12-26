@@ -4,7 +4,7 @@ Use Node 22 and npm ci. Required checks: npm test, npm run typecheck, npm run bu
 
 ## Automated coverage
 
-Current local results: 69 unit/integration tests, TypeScript and production build pass. Known deferred Viewer chunk warning remains (~760 kB before gzip).
+Current local results: 74 unit/integration tests, TypeScript and production build pass. Known deferred Viewer chunk warning remains (~760 kB before gzip).
 
 - Geometry: rotated lengths, polygon area/perimeter, invalid boundaries, opening bounds/overlap, duplicate IDs, synthetic cabinet-area half-wall.
 - GLB parsing: actual self-contained synthetic GLB with no DOM/renderer, external resource rejection, malformed containers, legacy survey aliases, shared texture/material/geometry disposal.
@@ -15,7 +15,7 @@ Current local results: 69 unit/integration tests, TypeScript and production buil
 
 ## Browser regression suite
 
-Fifteen Playwright scenarios pass in installed headless Chrome: five workflows across desktop 1440x900, iPhone 13 portrait emulation 390x664, and mobile landscape 844x390. Workflows: signed-out shell defers modeling imports; WebGL-disabled plan navigation/drawing/undo/redo; interrupted save followed by real page reload/recovery; stale-tab draft review preserving the other tab's saved version.
+Eighteen Playwright scenarios pass in installed headless Chrome: six workflows across desktop 1440x900, iPhone 13 portrait emulation 390x664, and mobile landscape 844x390. Workflows: signed-out shell defers modeling imports; WebGL-disabled plan navigation/drawing/undo/redo; interrupted save followed by real page reload/recovery; stale-tab draft review preserving the other tab's saved version.
 
 The Vite test harness uses generated synthetic GLB geometry and per-test routed fake storage shared across reloads/tabs. It never accesses private Supabase records; the production build does not include its HTML entry. All browser modeling tests disable WebGL. These tests establish Chromium emulated interactions, not Safari, physical iPhone behavior, real GPU rendering, real Storage policy enforcement or live cross-device consistency.
 
@@ -32,3 +32,5 @@ A queue write must reach private Storage for durable recovery. Fully offline edi
 Prioritize Firefox/LibreWolf, Chrome/Edge, iPhone Safari and mobile Chromium. Physical-device, Safari/Firefox and live backend/private-scan tests remain outstanding. Do not present emulation as physical-device testing.
 
 Backup coverage includes full and snapshot-only JSON round-trips, mismatched owner/scan/schema/head/active geometry rejection, graph/draft validation, and browser download/preview/restore after undo without altering historical revisions. Fifteen scenarios pass across the three viewport projects.
+
+Source identity tests reparse a real synthetic multi-primitive/shared-instance GLB, reverse runtime traversal, and verify identical source IDs and legacy aliases despite duplicate names. Browser cases verify plan selection/highlighting, legacy survey file writes with additive entity metadata, and identical source IDs after reload. All 18 scenarios passed; worker counts are capped at four locally/two in CI after an eight-worker local run approached timing limits.
