@@ -1610,3 +1610,11 @@ Provide:
 ## Latest release evidence
 
 PRs #1 and #2 are merged and deployed. GitHub Pages run 51735083273 passed unit, browser and build checks. Production entry index-CoaeChD4.js returned HTTP 200 in Chrome with no runtime errors and deferred modeling downloads on sign-in. Current totals: 48 unit/integration tests and six emulated browser scenarios. This does not mark Phase 0 or any complete later phase as finished. Next work is durable pending-write recovery and conflict-safe persistence.
+
+## Persistence continuation milestone
+
+- Tested: private architectural queue/reload recovery, create-only revision graph, stale/concurrent/legacy-write detection and explicit resolution (synthetic backend).
+- Tested: architectural history previews/restoration UI, draft/save/error states, and real-browser reload/stale-tab recovery across desktop/mobile emulation.
+- In progress: release verification; architectural backup portability and shared scene IDs.
+- Not started: durable offline-before-queue recovery and recovery/versioning of other mutable record types.
+- Requires user validation: real Supabase policies and cross-device private record access; physical devices.

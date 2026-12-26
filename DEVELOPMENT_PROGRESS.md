@@ -4,12 +4,12 @@
 Phase 0 technical reliability/shared data architecture; initial Phase 3 primary-plan editing workflow also implemented. The full multi-phase specification remains unfinished. Resume autonomously from the exact next task.
 
 ## Current task
-Continue persistence integrity: durable interrupted-write recovery and conflict-safe saves. Both completed implementation releases are merged and deployed.
+Architecture recovery/revision persistence is implemented and undergoing final release checks; next work is portable architectural backups and validated restore.
 
 ## Completed and tested
 - Audited the cloned existing app, auth/storage, geometry, renderer and deployment architecture.
 - Preserved complete supplied specification in SPECIFICATION.md with phased ROADMAP.md.
-- Established locked dependencies, 48 unit/integration tests, and 6 real Chrome browser scenarios.
+- Established locked dependencies, 59 unit/integration tests, and 12 real Chrome browser scenarios.
 - GLB parsing works without WebGL; floor plan selection and property tools remain available.
 - Validated self-contained GLB v2 containers and external-resource rejection; CPU parser tested against a real generated synthetic GLB.
 - Added graphics retry/context-loss/restoration feedback and paused rendering in floor-plan/hidden-tab modes.
@@ -22,7 +22,7 @@ Continue persistence integrity: durable interrupted-write recovery and conflict-
 - Extracted survey/manual-component types and validators; validated survey, correction, product, paint, links, manual geometry and room-checklist loads; validated survey/manual geometry save payloads.
 
 ## Validation results
-48 Vitest tests pass. TypeScript and production build pass. Six Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
+59 Vitest tests pass. TypeScript and production build pass. Twelve Playwright scenarios pass in installed Chrome: desktop 1440x900, iPhone 13 portrait emulation 390x664, landscape 844x390, with WebGL disabled. These are not Safari or physical-device tests. Private production scan and backend policies were not tested. Initial JavaScript is now ~480 kB instead of ~1.23 MB; deferred modeling chunk is ~748 kB and still triggers a size warning.
 
 ## Published commits and deployment
 PR #1: https://github.com/Swegdeg/home-digital-twin/pull/1 merged as 2be8e268ae61be0ca27568998466c4a31f241206. Pages run 51734262313 succeeded.
@@ -35,17 +35,18 @@ Published foundation commits: 0cf0c598, 49fe8ecd, 5ee14da6, 3cb7c736, df8d1bb1, 
 
 ## Blockers and limitations
 - Live Supabase administrative access is unavailable. Review/apply the additive UPDATE policy in a non-production project and run owner/non-owner/anonymous tests before production use. See supabase/MIGRATIONS.md.
-- Undo/redo is bounded to 50 successful architectural changes per mounted viewer; it is not persisted version history.
-- Conflict detection, automatic saving, interrupted-save recovery, complete schema versioning, durable unified scene IDs, design variants and renovation management remain unfinished.
+- Session undo/redo is bounded to 50 changes; immutable architectural versions now persist separately across reload.
+- Architecture recovery/versioning/conflict review is implemented. Automatic draft saving, recovery for other record types, unified schema migrations, durable shared scene IDs, design variants and renovation management remain unfinished.
 - Original uploads and private records remain unchanged except explicit user saves. No private property data or scans are committed.
 - Original scan identifiers and JSON paths remain compatible. No database migrations were executed.
 - Shared GLB validation now covers product/overlay uploads and parsing as well as primary scans.
 - Safari/Firefox/LibreWolf and physical-device validation remain outstanding.
 
 ## Exact next task
-Implement durable interrupted-write recovery for architecture edits, scoped by authenticated user and scan fingerprint, with validated recovery previews and successful-save cleanup. Add explicit dirty/saving/saved/error indicators and tests for failed/retried/interrupted saves. Decide the persistence adapter using the security architecture; do not silently overwrite newer remote records. Robust atomic conflict detection may require an additive, tested backend revision mechanism; if unavailable, document the blocker and continue independent shared-scene identity work. Preserve all existing private JSON paths and original scan bytes.
+Finish release checks and publish the architectural persistence work on development/persistence-continuation. New repository module and ten deterministic core tests pass; UI integration adds recover/resolve/history/status and twelve real-browser cases (including reload and stale-tab workflows). Preserve legacy baseline files. After CI/merge/Pages verification, implement validated architectural backup export and previewed restore into a new immutable revision, then advance shared scene identity work.
 
-Continue Phase 0 unified data architecture before expanding design variants. Read SPECIFICATION.md/ROADMAP.md for all remaining requirements. No new scans are required. Do not infer measured boundaries or confirmed infrastructure.
+## Current session evidence
+Fetched main before editing: continuation branch was 0 commits behind and 1 tracker commit ahead of origin/main (223300ff). Baseline 48 tests passed. New tests cover interrupted commits, concurrent forks, stale drafts, old-client writes, scope/schema validation, malformed/cyclic history, auth loss, cleanup failures and pagination. No production data was accessed, and no database migrations ran. Private journal writes require connectivity; a fully offline failure before queue confirmation remains in-memory only. All writes are immutable; no last-writer-wins manifest is used.
 
 ## Host toolchain notes
 This Windows session has node on PATH from the bundled runtime, but npm is not on PATH. A temporary npm CLI was unpacked at $env:TEMP/home-twin-npm/package/bin/npm-cli.js; run node with that path for npm commands, or use a standard Node 22/npm installation. Playwright used installed Chrome with PLAYWRIGHT_CHANNEL=chrome. CI installs bundled Chromium normally. Tooling helpers and browser artifacts are not committed.

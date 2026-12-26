@@ -1,11 +1,14 @@
+import {useArchitectureStore} from './persistence/useArchitectureStore'
+import {sameWalls} from './persistence/architectureRepository'
+import ArchitectureRecovery from './components/ArchitectureRecovery'
 import {emptyProduct,validProduct,defaultCorrection,blank,parseSurvey,parseAdded,parseRoomChecks,type ProductSpec,type Survey,type Added} from './model/survey'
 import {serializeFloorPlan} from './model/planExport'
 import FloorPlan from './components/FloorPlan'
 import {parseScan,initializeScan,disposeScene,validateGlb} from './model/scan'
 import {scanFingerprint} from './persistence/scanFingerprint'
-import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseWalls,parseSpatial,type Opening,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
+import {emptySpatial,newWall,polygonArea,simplePolygon,perimeter,wallLength,wallValid,wallsValid,parseSpatial,type Opening,type ArchWall,type WallSurface,type SpatialData,type ScanOverlay} from './model/architecture'
 import {loadPaintCatalog,savePaintCatalog, sheenRoughness, type PaintColor,type PaintAssignment,type Sheen} from './paintCatalog'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
@@ -56,12 +59,23 @@ export default function Viewer({ blob, label }: Props) {
   const [scanOpacity,setScanOpacity]=useState(100)
   const [endpointSnap,setEndpointSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
-  const [walls,setWalls]=useState<ArchWall[]>([])
+  const architecture=useArchitectureStore(blob)
+  const walls=architecture.walls
   const [wallHistory,setWallHistory]=useState<{past:ArchWall[][];future:ArchWall[][]}>({past:[],future:[]})
   const wallSaving=useRef(false)
   const wallEditorRef=useRef<HTMLDetailsElement>(null)
   const surfaceEditorRef=useRef<HTMLDetailsElement>(null)
-  const [wallDraft,setWallDraft]=useState<ArchWall>(newWall)
+  const [wallDraft,rawSetWallDraft]=useState<ArchWall>(newWall)
+  const [draftTouched,setDraftTouched]=useState(false)
+  const [planDraftDirty,setPlanDraftDirty]=useState(false)
+  const setWallDraft:Dispatch<SetStateAction<ArchWall>>=value=>{setDraftTouched(true);rawSetWallDraft(value)}
+  const savedDraft=walls.find(w=>w.id===wallDraft.id)
+  const draftDirty=draftTouched&&(!savedDraft||!sameWalls([savedDraft],[wallDraft]))
+  useEffect(()=>{
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=''}
+    if(draftDirty||planDraftDirty||architecture.phase==='saving'||architecture.snapshot?.pending.length)window.addEventListener('beforeunload',warn)
+    return()=>window.removeEventListener('beforeunload',warn)
+  },[draftDirty,planDraftDirty,architecture.phase,architecture.snapshot?.pending.length])
   const [panelExpanded,setPanelExpanded]=useState(false)
   const [workspace,setWorkspace]=useState<'inspect'|'rooms'|'paint'|'geometry'|'scans'|'estimate'>('inspect')
   const [wallSide,setWallSide]=useState<'a'|'b'>('a')
@@ -73,7 +87,7 @@ export default function Viewer({ blob, label }: Props) {
   const [coverage,setCoverage]=useState(350)
   const [pairStatus,setPairStatus]=useState('')
   const updateSurface=(patch:Partial<WallSurface>)=>setWallDraft(w=>({...w,surfaces:{...w.surfaces,[wallSide]:{room:'',...w.surfaces?.[wallSide],...patch}}}))
-  const [archReady,setArchReady]=useState(false)
+  const archReady=architecture.canEdit
   const [archStatus,setArchStatus]=useState('')
   const [archLevel,setArchLevel]=useState('First floor')
   const [archSnap,setArchSnap]=useState(true)
@@ -464,11 +478,7 @@ export default function Viewer({ blob, label }: Props) {
     }catch(e){setReviewStatus('Save failed: '+String(e))}
     finally{setReviewReady(true)}
   }
-  useEffect(()=>{
-    let live=true;setArchReady(false);setWalls([]);setWallHistory({past:[],future:[]})
-    void(async()=>{try{const path=await surveyPath('architecture-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'architecture-v1.json'});if(list.error)throw list.error;let data:ArchWall[]=[];if(list.data.some(x=>x.name==='architecture-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseWalls(JSON.parse(await r.data.text()))}if(live){setWalls(data);setArchReady(true);setArchStatus('Architecture loaded')}}catch(e){if(live)setArchStatus(String(e))}})()
-    return()=>{live=false}
-  },[blob])
+  useEffect(()=>{setWallHistory({past:[],future:[]})},[blob,architecture.generation])
   useEffect(()=>{
     let live=true;setSpatialReady(false);setSpatial(emptySpatial())
     void(async()=>{try{const path=await surveyPath('spatial-v1');const folder=path.slice(0,path.lastIndexOf('/'));const list=await supabase.storage.from(BUCKET).list(folder,{search:'spatial-v1.json'});if(list.error)throw list.error;let data=emptySpatial();if(list.data.some(x=>x.name==='spatial-v1.json')){const r=await supabase.storage.from(BUCKET).download(path);if(r.error)throw r.error;data=parseSpatial(JSON.parse(await r.data.text()))}if(live){setSpatial(data);setAlignmentDraft(data.alignment||{x:0,y:0,z:0,angle:0});setSpatialReady(true)}}catch(e){if(live)setSpatialStatus(String(e))}})()
@@ -554,14 +564,13 @@ export default function Viewer({ blob, label }: Props) {
   const applyRoomPaint=()=>{if(!bulkPaint||!roomFaces.some(f=>!f.surface.accent))return;const next=walls.map(w=>{const faces=roomFaces.filter(f=>f.w.id===w.id&&!f.surface.accent);if(!faces.length)return w;const surfaces={...w.surfaces};for(const f of faces)surfaces[f.k]={...f.surface,paint:bulkPaint};return {...w,surfaces}});void persistWalls(next);const updated=next.find(w=>w.id===wallDraft.id);if(updated)setWallDraft(updated)}
   const persistWalls=async(next:ArchWall[],direction?:'undo'|'redo'):Promise<boolean>=>{
     if(!archReady||wallSaving.current||!wallsValid(next)){setArchStatus('Invalid wall, unavailable editor, or overlapping/out-of-bounds opening');return false}
-    wallSaving.current=true;setArchReady(false);setArchStatus('Saving…')
+    wallSaving.current=true
     try{
-      const path=await surveyPath('architecture-v1')
-      const r=await supabase.storage.from(BUCKET).upload(path,new Blob([JSON.stringify(next)],{type:'application/json'}),{upsert:true,contentType:'application/json'})
-      if(r.error)throw r.error
+      const saved=await architecture.save(next)
+      if(!saved)return false
       setWallHistory(history=>direction==='undo'?{past:history.past.slice(0,-1),future:[...history.future,structuredClone(walls)]}:direction==='redo'?{past:[...history.past,structuredClone(walls)].slice(-50),future:history.future.slice(0,-1)}:{past:[...history.past,structuredClone(walls)].slice(-50),future:[]})
-      setWalls(next);setArchStatus('Saved privately');return true
-    }catch(e){setArchStatus('Save failed: '+String(e));return false}finally{wallSaving.current=false;setArchReady(true)}
+      setArchStatus('Saved privately');return true
+    }finally{wallSaving.current=false}
   }
   useEffect(()=>{
     const root=modelRef.current;if(!root||!objects||originalView)return
@@ -694,8 +703,12 @@ export default function Viewer({ blob, label }: Props) {
 @media(prefers-reduced-transparency:reduce){.plan-glass{background:#23364a;backdrop-filter:none;-webkit-backdrop-filter:none}.floor-plan{background:#15283c}}
 `}</style>
     <div className="viewer-toolbar"><span className="viewer-label">{label} · {objects} meshes</span><div className="tools"><button type="button" onClick={reset} title="Reset view"><RotateCcw size={17}/></button><button type="button" onClick={()=>container.current?.parentElement?.requestFullscreen?.()} title="Fullscreen"><Maximize2 size={17}/></button></div></div>
+    <section aria-label="Architecture persistence" style={{gridColumn:'1/-1',padding:'10px 12px',borderBottom:'1px solid var(--line)'}}>
+      <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}><strong role="status">{architecture.notice}</strong>{(draftDirty||planDraftDirty)&&<span>Unsaved wall draft</span>}<button disabled={architecture.phase==='saving'||architecture.phase==='loading'} onClick={()=>void architecture.refresh()}>Refresh saved architecture</button></div>
+      <ArchitectureRecovery snapshot={architecture.snapshot} busy={architecture.phase==='saving'||architecture.phase==='loading'} onSave={async(next,options)=>{const saved=await architecture.save(next,options);if(saved){setWallHistory({past:[],future:[]});setPlanReset(v=>v+1)}return saved}} onDiscard={architecture.discard}/>
+    </section>
     <div className="view-modes" style={{display:'flex',gap:8,padding:'8px 12px',flexWrap:'wrap'}}><button type="button" aria-pressed={mode==='overhead'} onClick={()=>changeMode('overhead')}>Floor plan</button><button type="button" aria-pressed={mode==='angled'} onClick={()=>changeMode('angled')}>Angled 3D</button><button type="button" disabled={!archReady||!wallHistory.past.length} onClick={()=>void persistWalls(wallHistory.past[wallHistory.past.length-1],'undo')}>Undo architecture</button><button type="button" disabled={!archReady||!wallHistory.future.length} onClick={()=>void persistWalls(wallHistory.future[wallHistory.future.length-1],'redo')}>Redo architecture</button></div>
-    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onCreateWall={async(a,b)=>{
+    <div className="canvas" style={{position:'relative'}}><div ref={container} style={{width:'100%',height:'100%',visibility:mode==='overhead'?'hidden':'visible'}} role="img" aria-label="Interactive 3D model"/>{mode==='overhead'&&<FloorPlan items={planItems} walls={planWalls} rooms={planRooms} selectedId={selected?.id} resetToken={planReset} key={archLevel} canEdit={archReady} onDraftChange={setPlanDraftDirty} onCreateWall={async(a,b)=>{
       const wall={...newWall(),level:archLevel,x:a[0],z:a[1],endX:b[0],endZ:b[1]}
       const saved=await persistWalls([...walls,wall])
       if(saved)setWallDraft(wall)

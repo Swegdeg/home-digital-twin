@@ -1,27 +1,32 @@
 # Testing
 
-Use Node 22, npm ci, npm test, npm run typecheck, npm run build. Vitest uses jsdom and Testing Library. tests/viewer.test.tsx constructs a synthetic wall, mocks authenticated private storage and GLTFLoader callbacks, and substitutes failing/working WebGLRenderer implementations. It tests application behavior under graphics failures, selection, retry, context loss/restoration, and paused rendering. It does not exercise actual GPU rendering or GLB parsing.
+Use Node 22 and npm ci. Required checks: npm test, npm run typecheck, npm run build; browser suite: npm run test:e2e after npx playwright install chromium. On this Windows host, npm CLI is at $env:TEMP/home-twin-npm/package/bin/npm-cli.js; run it through node. Set PLAYWRIGHT_CHANNEL=chrome to use installed Chrome.
 
-Required manual regressions: authorized login; reject unapproved users; load existing private scan; floor-plan pan/zoom/pinch/select; edit wall and opening; cabinet half-wall; save/reload; switch 2D/3D; export; disable WebGL and retry; WEBGL_lose_context recovery. Check Firefox/LibreWolf, Chrome/Edge, iPhone Safari, and mobile Chromium. Emulated layouts: 390x844 portrait and 844x390 landscape, plus desktop 1440x900. Actual device tests remain outstanding.
+## Automated coverage
 
-Verify all persistence on synthetic/non-production records first. Test repeated upserts, denied anonymous/cross-user reads/writes, malformed JSON, interrupted saves, proposal isolation and cross-device reload as corresponding systems are implemented. Never substitute browser-emulation claims for physical-device testing. UI accessibility and mobile layout have not yet been verified this session.
+Current local results: 59 unit/integration tests, TypeScript and production build pass. Known deferred Viewer chunk warning remains (~760 kB before gzip).
 
-Geometry tests cover synthetic cabinet pass-through half-walls, rotated lengths, areas/perimeters, overlapping and out-of-bounds openings, malformed data and duplicate IDs. 23 tests currently pass.
-
-Fingerprint tests check legacy path compatibility, concurrent coalescing, scan isolation, and transient read retries. Current automated total: 25.
-
-Actual GLTFLoader parsing is covered by tests/scan.test.ts using a generated, self-contained GLB triangle fixture (tests/fixtures.ts), in a Node environment without any DOM or renderer. Viewer integration mocks loader responses separately. Total: 29.
-
-32 tests pass. Additional integration workflows draw directly in the main plan with WebGL disabled, verify private paths/payloads, undo and redo persisted changes, remount and restore walls, and retry a failed write without adding history. SVG export tests parse the standalone XML and assert embedded styles/measurement content and exclusion of draft geometry. Real pointer capture, GPU synchronization, responsive layout and physical touch testing still require browser/device verification.
+- Geometry: rotated lengths, polygon area/perimeter, invalid boundaries, opening bounds/overlap, duplicate IDs, synthetic cabinet-area half-wall.
+- GLB parsing: actual self-contained synthetic GLB with no DOM/renderer, external resource rejection, malformed containers, legacy survey aliases, shared texture/material/geometry disposal.
+- Data compatibility: legacy surveys, malformed corrections/products/paints/manual components/checklists, JSON key ordering and fingerprint path compatibility.
+- Viewer/app: WebGL failure/retry/context loss, inactive rendering pause, floor-plan selection, saved drawing/undo/redo/reload, failed saves, out-of-order model downloads, rejected upload before storage write.
+- Architecture repository: immutable snapshots, interrupted-commit recovery, stale clients, concurrent revision forks and explicit resolution, old-client legacy changes, owner expiration, schema/scope mismatch, cycle/missing-parent rejection, cleanup errors, selected draft discard, paginated history. Uses an isolated in-memory private-file adapter, never real property records.
+- Recovery integration: failed final commit leaves a private draft; remount recovers it into saved geometry/history and cleans up pending files.
 
 ## Browser regression suite
 
-Run npm run test:e2e after npx playwright install chromium. For installed desktop Chrome, set PLAYWRIGHT_CHANNEL=chrome. Playwright serves a synthetic-only Vite harness; production builds do not include its HTML entry. The harness supplies isolated in-memory test auth/storage adapters and a generated GLB. It never accesses private scans or Supabase records. Tests launch with WebGL disabled and cover plan load, zoom/fit, drawing, private-adapter saves and undo/redo. Desktop 1440x900, mobile portrait 390x664 (iPhone 13 emulation) and landscape 844x390 pass in installed Chrome. These are Chromium emulation, not Safari or physical iPhone tests. Browser checks now gate both development CI and production builds.
+Twelve Playwright scenarios pass in installed headless Chrome: four workflows across desktop 1440x900, iPhone 13 portrait emulation 390x664, and mobile landscape 844x390. Workflows: signed-out shell defers modeling imports; WebGL-disabled plan navigation/drawing/undo/redo; interrupted save followed by real page reload/recovery; stale-tab draft review preserving the other tab's saved version.
 
-App-level regression tests resolve scan downloads out of order and verify that stale successes and failures cannot replace the current scan. Unit/integration total: 34.
+The Vite test harness uses generated synthetic GLB geometry and per-test routed fake storage shared across reloads/tabs. It never accesses private Supabase records; the production build does not include its HTML entry. All browser modeling tests disable WebGL. These tests establish Chromium emulated interactions, not Safari, physical iPhone behavior, real GPU rendering, real Storage policy enforcement or live cross-device consistency.
 
-47 unit/integration tests and 3 Chrome browser scenarios pass after survey extraction/validation. Added tests cover incomplete legacy surveys, correction bounds, links, product drafts versus replacements, malformed paint, manual-geometry identity/dimensions/positions, and checklist prototype keys.
+CI runs unit, build and browser checks for development pushes/PRs; the same checks gate Pages deployment.
 
-48 unit/integration tests and 3 browser scenarios pass after applying shared GLB validation to scan/product/overlay uploads and asset parsing. App regression verifies that externally referenced GLB uploads never reach storage writes.
+## Required manual and backend validation
 
-Six real-browser scenarios pass (two workflows across three viewport projects): signed-out shell defers the modeling module, and synthetic WebGL-disabled plan editing remains functional. All 48 unit/integration tests and production TypeScript/build checks pass.
+Use a non-production project and clearly synthetic records first. Test approved/denied login; allowed owner private listing/download/create/delete; anonymous, non-allowed and cross-user denial. Architecture history uses create-only writes and does not need UPDATE, while older mutable survey features still require the documented owner-scoped UPDATE migration. No migration was executed.
+
+Test original private scan; floor-plan pan/zoom/pinch/select; wall/opening/half-wall edits; material assignment; save/reload across authorized devices; concurrent edits and explicit resolution; private journal failure before and after acknowledgement; context loss/recovery; SVG/GLB export. Confirm malformed stored records report errors rather than permitting destructive repair.
+
+A queue write must reach private Storage for durable recovery. Fully offline edits before queue acknowledgement are only in memory; the UI asks the user to retain the page. Committed journal leftovers are ignored when cleanup fails. History is application-append-only, not owner-tamper-proof or globally serialized. Old application builds cannot read the new revision files; their baseline changes are detected by the new client.
+
+Prioritize Firefox/LibreWolf, Chrome/Edge, iPhone Safari and mobile Chromium. Physical-device, Safari/Firefox and live backend/private-scan tests remain outstanding. Do not present emulation as physical-device testing.
