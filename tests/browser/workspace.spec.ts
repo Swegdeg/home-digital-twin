@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import {installSyntheticStorage} from './syntheticStorage'
 test('signed-out shell does not load the modeling workspace',async({page})=>{
  const requests:string[]=[]
  page.on('request',request=>requests.push(request.url()))
@@ -6,7 +7,8 @@ test('signed-out shell does not load the modeling workspace',async({page})=>{
  await expect(page.getByRole('button',{name:'Sign in securely'})).toBeVisible()
  expect(requests.some(url=>url.includes('/src/Viewer.tsx'))).toBe(false)
 })
-test('floor plan loads, navigates and saves reversible walls with WebGL disabled',async({page,isMobile})=>{
+test('floor plan loads, navigates and saves reversible walls with WebGL disabled',async({page,isMobile,context})=>{
+ await installSyntheticStorage(context)
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
  await page.goto('/home-digital-twin/tests/browser/harness.html')
  await expect(page.getByText('Synthetic browser scan · 1 meshes')).toBeVisible()
@@ -30,4 +32,43 @@ test('floor plan loads, navigates and saves reversible walls with WebGL disabled
  await expect(page.locator('.plan-arch')).toHaveCount(1)
  await expect(page.locator('.canvas canvas')).toHaveCount(0)
  expect(errors).toEqual([])
+})
+
+test('recovers an interrupted private save after a real page reload',async({page,context})=>{
+ const backend=await installSyntheticStorage(context)
+ await page.goto('/home-digital-twin/tests/browser/harness.html')
+ await expect(page.getByRole('button',{name:'Draw wall',exact:true})).toBeEnabled()
+ backend.failNextCommit=true
+ await page.getByRole('button',{name:'Draw wall',exact:true}).click()
+ const plan=page.locator('.plan-drawing')
+ await plan.click({position:{x:100,y:100}});await plan.click({position:{x:200,y:100}})
+ await expect(page.getByText(/Save interrupted. Your recovery draft is stored privately/)).toBeVisible()
+ page.on('dialog',dialog=>dialog.accept())
+ await page.reload()
+ await page.getByRole('button',{name:'Recover draft',exact:true}).click()
+ await expect(page.locator('.plan-arch')).toHaveCount(1)
+ await expect(page.getByRole('button',{name:'Recover draft',exact:true})).toHaveCount(0)
+ expect([...backend.files.keys()].filter(p=>p.includes('/architecture-pending-v1/'))).toHaveLength(0)
+ expect([...backend.files.keys()].filter(p=>p.includes('/architecture-history-v1/'))).toHaveLength(1)
+})
+
+test('reviews a stale tab draft without overwriting another tab’s saved version',async({page,context})=>{
+ const backend=await installSyntheticStorage(context),other=await context.newPage()
+ for(const tab of [page,other]){
+  await tab.goto('/home-digital-twin/tests/browser/harness.html')
+  await expect(tab.getByRole('button',{name:'Draw wall',exact:true})).toBeEnabled()
+ }
+ for(const [index,tab] of [page,other].entries()){
+  await tab.getByRole('button',{name:'Draw wall',exact:true}).click()
+  const plan=tab.locator('.plan-drawing')
+  await plan.click({position:{x:100,y:100}});await plan.click({position:{x:200+index*30,y:100}})
+  if(index===0)await expect(tab.getByText('Wall saved privately. Choose another start point.')).toBeVisible()
+ }
+ const recover=other.getByRole('button',{name:'Recover reviewed draft'})
+ await expect(recover).toBeDisabled()
+ await other.getByLabel('I reviewed the differences and want to use this draft.').check()
+ await recover.click()
+ await expect(recover).toHaveCount(0)
+ expect([...backend.files.keys()].filter(p=>p.includes('/architecture-history-v1/'))).toHaveLength(2)
+ await other.close()
 })

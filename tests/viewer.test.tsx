@@ -7,7 +7,7 @@ import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import * as THREE from 'three'
 import Viewer from '../src/Viewer'
 
-const state=vi.hoisted(()=>({fail:true,render:vi.fn(),loads:0,dispose:vi.fn(),saveFail:false,files:new Map<string,Blob>()}))
+const state=vi.hoisted(()=>({fail:true,render:vi.fn(),loads:0,dispose:vi.fn(),saveFail:false,failCommit:false,files:new Map<string,Blob>()}))
 vi.mock('three',async original=>{
  const real=await original<typeof import('three')>()
  return {...real,WebGLRenderer:class {
@@ -31,13 +31,14 @@ vi.mock('../src/supabase',()=>({BUCKET:'test-private',supabase:{
  storage:{from:()=>({
   list:async(folder:string,options?:{search?:string})=>({data:[...state.files.keys()].filter(path=>path.startsWith(folder+'/')).map(path=>({name:path.slice(folder.length+1)})).filter(file=>!file.name.includes('/')&&(!options?.search||file.name.includes(options.search))),error:null}),
   download:async(path:string)=>({data:state.files.get(path),error:null}),
-  upload:async(path:string,blob:Blob)=>{if(state.saveFail)return {error:new Error('Synthetic save failure')};state.files.set(path,blob);return {error:null}}
+  remove:async(paths:string[])=>{paths.forEach(path=>state.files.delete(path));return {error:null}},
+  upload:async(path:string,blob:Blob)=>{if(state.saveFail||(state.failCommit&&path.includes('/architecture-history-v1/')))return {error:new Error('Synthetic save failure')};state.files.set(path,blob);return {error:null}}
  })}
 
 }}))
 vi.mock('../src/paintCatalog',()=>({loadPaintCatalog:async()=>[],savePaintCatalog:async()=>[],sheenRoughness:{}}))
 beforeEach(()=>{
- state.fail=true;state.loads=0;state.saveFail=false;state.files.clear();state.render.mockClear();state.dispose.mockClear()
+ state.fail=true;state.loads=0;state.saveFail=false;state.failCommit=false;state.files.clear();state.render.mockClear();state.dispose.mockClear()
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}})
  vi.stubGlobal('crypto',webcrypto)
  vi.stubGlobal('Blob',Blob)
@@ -101,12 +102,13 @@ it('draws in the primary plan, saves, undoes/redoes and restores architecture on
  tap(svg,240,240);tap(svg,400,240)
  await screen.findByText('Wall saved privately. Choose another start point.')
  expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(1)
- const path=[...state.files.keys()].find(path=>path.endsWith('/architecture-v1.json'))!
+ const path=[...state.files.keys()].find(path=>path.includes('/architecture-history-v1/'))!
  expect(path.startsWith('synthetic-user/surveys/')).toBe(true)
- expect(JSON.parse(await state.files.get(path)!.text())).toHaveLength(1)
+ expect(JSON.parse(await state.files.get(path)!.text()).walls).toHaveLength(1)
  fireEvent.click(screen.getByRole('button',{name:'Undo architecture'}))
  await waitFor(()=>expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(0))
- expect(JSON.parse(await state.files.get(path)!.text())).toHaveLength(0)
+ expect(JSON.parse(await state.files.get(path)!.text()).walls).toHaveLength(1)
+ expect([...state.files.keys()].filter(path=>path.includes('/architecture-history-v1/'))).toHaveLength(2)
  fireEvent.click(screen.getByRole('button',{name:'Redo architecture'}))
  await waitFor(()=>expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(1))
  view.unmount();view=mount()
@@ -125,4 +127,23 @@ it('retains a drawing after save failure and does not add a history entry',async
  state.saveFail=false;tap(svg,400,240)
  await screen.findByText('Wall saved privately. Choose another start point.')
  expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(1)
+})
+
+it('recovers an interrupted architecture save after remount and retains saved history',async()=>{
+ let view=mount()
+ await waitFor(()=>expect((screen.getByRole('button',{name:'Draw wall'}) as HTMLButtonElement).disabled).toBe(false))
+ const svg=drawingSurface(view)
+ state.failCommit=true
+ fireEvent.click(screen.getByRole('button',{name:'Draw wall'}))
+ tap(svg,240,240);tap(svg,400,240)
+ await screen.findByText(/Save interrupted. Your recovery draft is stored privately/)
+ expect([...state.files.keys()].filter(path=>path.includes('/architecture-pending-v1/'))).toHaveLength(1)
+ view.unmount();state.failCommit=false;view=mount()
+ await screen.findByRole('button',{name:'Recover draft',exact:true})
+ expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(0)
+ fireEvent.click(screen.getByRole('button',{name:'Recover draft',exact:true}))
+ await waitFor(()=>expect(view.container.querySelectorAll('.plan-arch')).toHaveLength(1))
+ await waitFor(()=>expect(screen.queryByRole('button',{name:'Recover draft',exact:true})).toBeNull())
+ expect(screen.getByText('Saved architectural history (1 versions)')).toBeTruthy()
+ expect([...state.files.keys()].filter(path=>path.includes('/architecture-pending-v1/'))).toHaveLength(0)
 })

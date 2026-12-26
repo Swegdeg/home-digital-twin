@@ -8,7 +8,7 @@ type PlanCamera={zoom:number;x:number;y:number}
 type PlanDimension={id:string;a:PlanPoint;b:PlanPoint;offset:number;approx?:boolean}
 const planDistance=(a:PlanPoint,b:PlanPoint)=>Math.hypot(b[0]-a[0],b[1]-a[1])
 const planFeet=(m:number)=>{const inches=Math.round(m*39.37007874);return Math.floor(inches/12)+"′ "+inches%12+"″"}
-export default function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,onCreateWall,canEdit,resetToken}:{items:PlanItem[];walls:ArchWall[];rooms:RoomRegion[];selectedId?:string;onSelect:(id:string)=>void;onWall:(wall:ArchWall)=>void;onCreateWall:(a:PlanPoint,b:PlanPoint)=>Promise<boolean>;canEdit:boolean;resetToken:number}){
+export default function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,onCreateWall,onDraftChange,canEdit,resetToken}:{items:PlanItem[];walls:ArchWall[];rooms:RoomRegion[];selectedId?:string;onSelect:(id:string)=>void;onWall:(wall:ArchWall)=>void;onCreateWall:(a:PlanPoint,b:PlanPoint)=>Promise<boolean>;onDraftChange?:(dirty:boolean)=>void;canEdit:boolean;resetToken:number}){
   const svgRef=useRef<SVGSVGElement>(null)
   const [camera,setCamera]=useState<PlanCamera>({zoom:1,x:0,y:0})
   const cameraRef=useRef(camera)
@@ -19,6 +19,7 @@ export default function FloorPlan({items,walls,rooms,selectedId,onSelect,onWall,
   const [drawing,setDrawing]=useState(false)
   const [start,setStart]=useState<PlanPoint|null>(null)
   const [preview,setPreview]=useState<PlanPoint|null>(null)
+  useEffect(()=>{onDraftChange?.(!!start);return()=>onDraftChange?.(false)},[start,onDraftChange])
   const [gridSnap,setGridSnap]=useState(true)
   const [angleSnap,setAngleSnap]=useState(false)
   const [notice,setNotice]=useState('')
